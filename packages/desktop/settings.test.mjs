@@ -4,9 +4,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { createServer } from 'node:http';
+import { OpenCode } from '@opencode/client';
 import { gatewayOrigin, matchesOrigin, phoneGatewayOrigin, readSettings, writeSettings } from './settings.mjs';
 import { openCodeSetup, setupLink } from './opencode-setup.mjs';
-import { managedSpeech } from './managed-opencode.mjs';
+import { checkManagedModel, managedSpeech } from './managed-opencode.mjs';
 
 test('accepts only a setup link containing the fhone instance identifier', () => {
   const id = '550e8400-e29b-41d4-a716-446655440000';
@@ -91,4 +92,24 @@ test('only uses the Console key at the built-in speech service', () => {
   assert.equal(speech.stt.url, 'https://opencode.ai/inference/openai/v1');
   assert.equal(speech.tts.url, speech.stt.url);
   assert.equal(speech.tts.token, 'key');
+});
+
+test('connects a newly entered key through the bundled OpenCode SDK', async () => {
+  const calls = [];
+  const runtime = { client: OpenCode.make({ baseUrl: 'http://127.0.0.1:4096', fetch: async (url, init) => {
+    const request = new Request(url, init);
+    const path = new URL(request.url).pathname;
+    calls.push([request.method, path, request.body ? await request.json() : null]);
+    return request.method === 'POST' ? new Response(null, { status: 204 }) : Response.json({ data: { modelID: 'test-model' } });
+  } }) };
+  assert.equal(await checkManagedModel(runtime, ' test-console-key ', false), undefined);
+  assert.equal(await checkManagedModel(runtime, 'test-console-key', false), undefined);
+  assert.equal(await checkManagedModel(runtime, 'test-openai-key', true), undefined);
+  assert.deepEqual(calls, [
+    ['POST', '/api/integration/opencode/connect/key', { key: 'test-console-key' }],
+    ['GET', '/api/model/default', null],
+    ['GET', '/api/model/default', null],
+    ['POST', '/api/integration/openai/connect/key', { key: 'test-openai-key' }],
+    ['GET', '/api/model/default', null]
+  ]);
 });

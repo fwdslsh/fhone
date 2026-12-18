@@ -19,6 +19,30 @@ export function managedSpeech(input) {
   return { stt: { url, model: 'gpt-transcribe', token }, tts: { url, model: 'kokoro-82m', token }, voice: 'af_heart' };
 }
 
+export async function checkManagedModel(running, input, customSpeech) {
+  const key = typeof input === 'string' ? input.trim() : '';
+  if (key.length > 1000) return 'Enter a valid API key.';
+  const provider = customSpeech ? 'openai' : 'opencode';
+  const options = { signal: AbortSignal.timeout(15_000) };
+  if (key) {
+    const digest = createHash('sha256').update(`${provider}:${key}`).digest('hex');
+    if (running.key !== digest) {
+      try {
+        await running.client.integration.connect.key({ integrationID: provider, key }, options);
+        running.key = digest;
+      } catch {
+        return `Dedicated OpenCode could not connect the ${customSpeech ? 'OpenAI' : 'OpenCode Console'} account. Check the key and try again.`;
+      }
+    }
+  }
+  try {
+    const { data } = await running.client.model.default(undefined, options);
+    if (!data) return 'No chat model is available. Connect a model provider and try again.';
+  } catch {
+    return 'Dedicated OpenCode could not load its chat model. Try again.';
+  }
+}
+
 function freePort() {
   return new Promise((resolve, reject) => {
     const server = createServer();
@@ -174,23 +198,7 @@ export class ManagedOpenCode {
   async checkModel(input, customSpeech) {
     const running = this.#current;
     if (!running) return 'Start dedicated OpenCode first.';
-    const key = typeof input === 'string' ? input.trim() : '';
-    if (key.length > 1000) return 'Enter a valid API key.';
-    const provider = customSpeech ? 'openai' : 'opencode';
-    const options = { signal: AbortSignal.timeout(15_000) };
-    try {
-      if (key) {
-        const digest = createHash('sha256').update(`${provider}:${key}`).digest('hex');
-        if (running.key !== digest) {
-          await running.client.integration.connectKey({ integrationID: provider, key }, options);
-          running.key = digest;
-        }
-      }
-      const { data } = await running.client.model.default(undefined, options);
-      if (!data) return 'No chat model is available. Enter an OpenAI API key or configure a model provider in the desktop environment.';
-    } catch {
-      return 'OpenCode could not connect a chat model. Check your API key and connection.';
-    }
+    return checkManagedModel(running, input, customSpeech);
   }
 
   stop() {

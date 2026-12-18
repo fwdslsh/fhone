@@ -122,6 +122,7 @@ try {
   expect(new URL(first.url).hostname).toBe('127.0.0.1');
   expect((await fetch(new URL('/api/info', first.url))).status).toBe(401);
   await setup.getByLabel('Use my own speech services').check();
+  await setup.getByLabel('OpenAI API key').fill('fixture-chat-key');
   await setup.getByLabel('Transcription base URL').fill(provider.url.origin);
   await setup.getByLabel('Transcription model ID').fill('test-model');
   await setup.getByLabel('Transcription API key').fill(key);
