@@ -6,14 +6,14 @@ Use **Use local OpenCode** in desktop setup or `./setup.sh opencode --config FIL
 
 ## Install manually
 
-Extract `fhone-opencode-plugin-<version>.tgz` to a folder you can keep. Add the absolute path to its extracted `package` directory to the `plugins` array in your global `opencode.json(c)`. Preserve the other entries. On Windows, use forward slashes in the path. Restart the background service with `opencode service restart`. [fhone releases](https://github.com/fwdslsh/fhone/releases)
+Extract `fhone-opencode-plugin-<version>.tgz` and move its `package` folder into your global OpenCode `plugins` folder as `fhone`. The default is `~/.config/opencode/plugins/fhone`. Restart the background service with `opencode service restart`. [fhone releases](https://github.com/fwdslsh/fhone/releases) · [OpenCode plugin discovery](https://opencode.ai/docs/plugins/#discover)
 
 ## Ask OpenCode to set up fhone
 
-1. Open an OpenCode session and say **Set up fhone**.
-2. Open the `speech-setup.json` template at the private host path reported by the tool. Fill it in directly in your editor. Use the `stt`, `tts`, and `voice` fields from the [terminal setup example](https://github.com/fwdslsh/fhone/blob/main/docs/setup.md#terminal). Add a `token` to each endpoint that needs an API key. On Unix, keep the file owned by the OpenCode account with permissions such as `0600`.
-3. Ask **Finish setting up fhone** and approve the OpenCode prompt. The tool checks OpenCode and sends a sample through both speech services before saving them to the default fhone profile. To test the file before applying it, ask **Check fhone setup**. Existing profile settings are preserved.
-4. Pair from your own terminal using the command below. Keep the setup file contents, API keys, and pairing output out of chat. After setup, you can remove the template. Fhone keeps the active configuration in its private database.
+1. Install the fhone desktop app and open an OpenCode session. Say **Set up fhone** and click **Open fhone setup**. If your OpenCode client can’t open app links, launch fhone and choose **Use local OpenCode**.
+2. Fhone selects the current local OpenCode service. For a remote service, enter its reachable OpenCode address and password in the setup window. Fhone checks that it’s the instance that opened setup.
+3. Enter the speech service details, choose a voice, and select **Test voice**. When the checks pass, select **Finish**. Fhone saves the default voice profile and opens the paired desktop client. Existing profiles keep their settings.
+4. For a phone, choose **Pair phone…** from the fhone tray or menu-bar icon. Use an HTTPS gateway address the phone can reach.
 
 ## Pair a device
 

@@ -1,6 +1,6 @@
-import { expect } from '@playwright/test';
+import { _electron, expect } from '@playwright/test';
 import { OpenCode } from '@opencode/client';
-import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Profile } from '../packages/protocol/src/index';
@@ -23,12 +23,10 @@ const env = {
 };
 let authorization = '';
 const fixture = openCodeFixture('plugin-fixture');
-const draftPath = join(env.XDG_DATA_HOME, 'fhone', 'speech-setup.json');
 const testKey = 'fixture-private-voice-key';
 const toolResults: string[] = [];
 const setupRequests: string[] = [];
 const speechCalls: string[] = [];
-let setupAction = 'apply';
 const setupFixture = Bun.serve({
   hostname: '127.0.0.1', port: 0,
   async fetch(request) {
@@ -65,7 +63,7 @@ const setupFixture = Bun.serve({
       } else {
         delta = { tool_calls: [{
           index: 0, id: 'fhone-setup-call', type: 'function',
-          function: { name: tool.function!.name, arguments: JSON.stringify({ action: setupAction }) }
+          function: { name: tool.function!.name, arguments: '{}' }
         }] };
         finish = 'tool_calls';
       }
@@ -165,57 +163,96 @@ type Bootstrap = {
   profiles: { id: string; profile: Profile }[];
 };
 
-async function agentSetup(upstream: string) {
+async function agentSetup(upstream: string, instanceId: string) {
   const client = OpenCode.make({ baseUrl: upstream, headers: { authorization } });
-  const run = async (action: string) => {
-    setupAction = action;
-    const session = await client.session.create({
-      location: { directory: workspace }, model: { providerID: 'fixture', id: 'setup-fixture' }
-    });
-    const before = toolResults.length;
-    await client.session.prompt({ sessionID: session.id, text: 'Set up fhone using its tool.' });
-    return {
-      sessionID: session.id,
-      result: async (pattern: RegExp) => {
-        await expect.poll(() => toolResults[before] ?? '', { timeout: 12_000 }).toMatch(pattern).catch(async error => {
-          const messages = await client.message.list({ sessionID: session.id });
-          console.error('Setup model requests:', setupRequests, messages.data.map(message =>
-            message.type === 'assistant' ? { finish: message.finish, error: message.error } : message.type));
-          throw error;
-        });
-        expect(toolResults[before]).not.toContain(testKey);
-        expect(toolResults[before]).not.toContain('#pair=');
-        expect(toolResults[before]).not.toContain('UklGR');
-      }
-    };
-  };
-  const created = await run('apply');
-  await created.result(/private setup template/);
-  if (process.platform !== 'win32') expect((await stat(draftPath)).mode & 0o777).toBe(0o600);
+  const session = await client.session.create({
+    location: { directory: workspace }, model: { providerID: 'fixture', id: 'setup-fixture' }
+  });
+  await client.session.prompt({ sessionID: session.id, text: 'Set up fhone using its tool.' });
+  const link = `fhone://setup?instance=${instanceId}`;
+  await expect.poll(() => toolResults[0] ?? '', { timeout: 12_000 }).toContain(link);
+  for (const forbidden of [testKey, '#pair=', 'speech-setup.json']) expect(toolResults[0]).not.toContain(forbidden);
   expect(speechCalls).toHaveLength(0);
-  const draft = {
-    stt: { url: setupFixture.url.href, model: 'fixture-model', token: testKey },
-    tts: { url: setupFixture.url.href, model: 'fixture-model', token: testKey },
-    voice: 'setup-voice'
-  };
-  await writeFile(draftPath, JSON.stringify({ ...draft, stt: { ...draft.stt, token: 'bad-key' } }));
-  await (await run('check')).result(/Transcription rejected the credentials/);
-  await writeFile(draftPath, JSON.stringify(draft));
-  const beforeApproval = speechCalls.length;
-  const decide = async (sessionID: string, decision: 'reject' | 'once') => {
-    await expect.poll(async () => (await client.permission.list({ sessionID })).length, { timeout: 12_000 }).toBe(1);
-    expect(speechCalls).toHaveLength(beforeApproval);
-    const [permission] = await client.permission.list({ sessionID });
-    expect(permission.action).toBe('fhone_setup_apply');
-    await client.permission.reply({ sessionID, requestID: permission.id, decision });
-  };
-  await decide((await run('apply')).sessionID, 'reject');
-  const applied = await run('apply');
-  await decide(applied.sessionID, 'once');
-  await applied.result(/default profile is configured/);
-  await (await run('apply')).result(/default profile is configured/);
-  expect(speechCalls).toHaveLength(beforeApproval + 2);
+  expect(await Bun.file(join(env.XDG_DATA_HOME, 'fhone', 'speech-setup.json')).exists()).toBe(false);
+  return link;
 }
+
+const sendSetup = async (upstream: string, input: object, auth = authorization) => {
+  return fetch(new URL('/api/rpc/fhone/setup', upstream), {
+    method: 'POST', headers: { authorization: auth, 'content-type': 'application/json' },
+    body: JSON.stringify({ input })
+  });
+};
+
+async function finishSetup(upstream: string, instanceId: string, link: string) {
+  const call = async (input: object) => {
+    const response = await sendSetup(upstream, { instanceId, ...input });
+    const body = await response.json();
+    expect(response.ok, JSON.stringify(body)).toBe(true);
+    expect(body.output).toBeTruthy();
+    return body.output;
+  };
+  const endpoint = { url: setupFixture.url.href, model: 'fixture-model', token: testKey };
+  const draft = { stt: endpoint, tts: endpoint, voice: 'setup-voice' };
+  expect((await sendSetup(upstream, { action: 'finish', instanceId }, '')).status).toBe(401);
+  expect((await call({ action: 'finish' })).issue).toContain('Test');
+  expect((await call({ action: 'finish', instanceId: crypto.randomUUID() })).issue).toContain('different');
+  const failed = await call({ action: 'preview', connection: { ...draft, stt: { ...endpoint, token: 'bad-key' } } });
+  expect(failed.transcriptionIssue).toMatch(/rejected the credentials/);
+  expect(failed.verification).toBeUndefined();
+
+  const electron = process.env.FHONE_TEST_ELECTRON;
+  if (!electron) {
+    const checked = await call({ action: 'preview', connection: draft });
+    expect(checked.verification).toBeTruthy();
+    expect((await call({ action: 'finish', connection: { ...draft, voice: 'changed' }, verification: checked.verification })).issue).toContain('Test');
+    expect((await call({ action: 'finish', connection: draft, verification: checked.verification })).code).toMatch(/^[0-9A-F]{10}$/);
+    return;
+  }
+
+  const app = await _electron.launch({ executablePath: electron, args: [resolve('packages/desktop'), link], env });
+  try {
+    const setup = await app.firstWindow();
+    await expect(setup.getByText('OpenCode connected at', { exact: false })).toBeVisible();
+    await expect(setup.getByRole('radio', { name: 'Set up Docker' })).toBeHidden();
+    await expect(setup.getByLabel('OpenCode address')).toBeHidden();
+    await setup.getByLabel('Transcription base URL').fill(endpoint.url);
+    await setup.getByLabel('Transcription model ID').fill(endpoint.model);
+    await setup.getByLabel('Transcription API key').fill(testKey);
+    await setup.getByLabel('Speech base URL', { exact: true }).fill(endpoint.url);
+    await setup.getByLabel('Speech model ID').fill(endpoint.model);
+    await setup.getByLabel('Speech API key').fill(testKey);
+    await setup.getByLabel('Default voice ID').fill(draft.voice);
+    const finish = setup.getByRole('button', { name: 'Finish', exact: true });
+    await expect(finish).toBeDisabled();
+    await setup.getByRole('button', { name: 'Test voice' }).click();
+    await expect(setup.getByText('Transcription verified.')).toBeVisible();
+    await expect(setup.locator('audio')).toHaveAttribute('src', /^blob:/);
+    await expect(setup.getByText(testKey, { exact: false })).toHaveCount(0);
+    await expect(finish).toBeEnabled();
+    const next = app.waitForEvent('window');
+    await finish.click();
+    const voice = await next;
+    await expect(voice.getByRole('button', { name: 'Start conversation' })).toBeEnabled();
+    await expect(voice.getByLabel('Pairing code')).toHaveCount(0);
+    const pairedDevices = () => voice.evaluate(async () => {
+      const token = localStorage.getItem('assistant.device-token');
+      const result = await fetch('/api/devices', { headers: { authorization: `Bearer ${token}` } });
+      return (await result.json()).length;
+    });
+    expect(await pairedDevices()).toBe(1);
+    await voice.evaluate(() => { location.hash = 'devices'; });
+    await expect(voice.getByRole('heading', { name: 'Paired devices' })).toBeVisible();
+    const reopened = app.waitForEvent('window');
+    await app.evaluate(({ app }, launch) => app.emit('second-instance', {}, [launch]), link);
+    await (await reopened).getByRole('button', { name: 'Open fhone', exact: true }).click();
+    await expect(voice.getByRole('button', { name: 'Start conversation' })).toBeEnabled();
+    expect(await pairedDevices()).toBe(1);
+  } finally {
+    await app.close();
+  }
+}
+
 
 try {
   await Promise.all([mkdir(join(config, 'opencode'), { recursive: true }), mkdir(workspace), mkdir(alternate)]);
@@ -226,8 +263,10 @@ try {
   });
   expect(rejected.status).toBe(401);
   await cli(['api', 'GET', '/api/plugin']);
-  await rpc<{ url: string }>(upstream, 'status');
-  await agentSetup(upstream);
+  const status = await rpc<{ url: string; instanceId: string; setup: string }>(upstream, 'status');
+  expect(status.setup).toBe('configure');
+  const link = await agentSetup(upstream, status.instanceId);
+  await finishSetup(upstream, status.instanceId, link);
   const { output: { code, url, pairUrl } } = await cli<{ output: { code: string; url: string; pairUrl: string } }>([
     'api', 'POST', '/api/rpc/fhone/pair', '--data', '{}'
   ]);
@@ -314,7 +353,7 @@ try {
   const after = await get<Bootstrap>('/api/bootstrap', restarted.url);
   expect(after.instances.some(({ id }) => id === instance.id)).toBe(true);
   expect(after.profiles.find(({ id }) => id === 'default')?.profile.voice.voice).toBe('fixture-voice');
-  console.log('Verified packaged OpenCode agent setup, approval and rejection, private credentials, pairing, WASM audio, and persistence after restart.');
+  console.log('Verified the agent setup handoff, protected RPC, private credentials, pairing, WASM audio, and persistence after restart.');
 } catch (error) {
   console.error(log.join('').slice(-7000));
   throw error;

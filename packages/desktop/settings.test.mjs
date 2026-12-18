@@ -3,7 +3,38 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { createServer } from 'node:http';
 import { gatewayOrigin, matchesOrigin, readSettings, writeSettings } from './settings.mjs';
+import { openCodeSetup, setupLink } from './opencode-setup.mjs';
+
+test('accepts only a setup link containing the fhone instance identifier', () => {
+  const id = '550e8400-e29b-41d4-a716-446655440000';
+  assert.equal(setupLink(['electron', `fhone://setup?instance=${id}`]), id);
+  for (const input of [
+    'fhone://setup', `fhone://setup?instance=${id}&url=https://other.example.com`,
+    `fhone://setup?instance=${id}&instance=${id}`, `fhone://setup?instance=${id}#pair=abcdef1234`,
+    `fhone://user:password@setup?instance=${id}`, `fhone://other?instance=${id}`
+  ]) assert.equal(setupLink([input]), undefined);
+});
+
+test('pins the manually connected OpenCode service to the instance in the setup link', async context => {
+  const id = '550e8400-e29b-41d4-a716-446655440000';
+  const password = 'local-fixture-key';
+  const server = createServer((req, res) => {
+    assert.equal(req.url, '/api/rpc/fhone/status');
+    assert.equal(req.headers.authorization, `Basic ${Buffer.from(`opencode:${password}`).toString('base64')}`);
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ output: { url: 'https://fhone.example.com', instanceId: id, setup: 'configure' } }));
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  context.after(() => server.close());
+  const remote = { url: `http://127.0.0.1:${server.address().port}`, password };
+  const result = await openCodeSetup(id, remote);
+  assert.equal(result.instanceId, id);
+  assert.equal(result.openCodeOrigin, remote.url);
+  assert.equal(JSON.stringify(result).includes(password), false);
+  await assert.rejects(openCodeSetup('6a30d921-2770-4109-ba68-4f9be7c8f926', remote), /different fhone instance/);
+});
 
 test('normalizes hosted HTTPS and loopback HTTP gateway origins', () => {
   for (const input of [' http://localhost:4174/ ', 'http://127.0.0.1:4174', 'http://[::1]:4174/', 'https://Fhone.Example.com:443/']) {

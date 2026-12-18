@@ -12,7 +12,7 @@
   <main>
     <header>
       <h1>Set up fhone</h1>
-      <p>Connect to a gateway or set one up on this computer.</p>
+      <p id="intro">Connect to a gateway or set one up on this computer.</p>
     </header>
     <form>
       <fieldset id="modes">
@@ -34,6 +34,14 @@
         <button class="help" type="button" data-help="docker" hidden>Docker install instructions</button>
         <button class="help" type="button" data-help="opencode" hidden>OpenCode install instructions</button>
       </section>
+      <fieldset id="remote-opencode" disabled hidden>
+        <legend>Connect to OpenCode</legend>
+        <label for="remote-url">OpenCode address</label>
+        <input id="remote-url" type="url" placeholder="https://opencode.example.com" autocomplete="url" required>
+        <label for="remote-password">OpenCode password</label>
+        <input id="remote-password" type="password" autocomplete="off" required>
+        <button id="remote-connect" class="secondary" type="button">Connect to OpenCode</button>
+      </fieldset>
       <fieldset id="docker" disabled hidden>
         <legend>OpenCode server</legend>
         <p>Use an OpenCode address the container can reach.</p>

@@ -4,13 +4,14 @@ import { mkdirSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { join } from 'node:path';
 import { gatewayOrigin, matchesOrigin, readSettings, writeSettings } from './settings.mjs';
+import { enrollDesktop, openCodeSetup, setupLink, speechConnection } from './opencode-setup.mjs';
 
 const isMac = process.platform === 'darwin';
 const setupFile = fileURLToPath(new URL('./setup.html', import.meta.url));
 const setupPageUrl = pathToFileURL(setupFile).href;
 const assets = fileURLToPath(new URL('./assets/', import.meta.url));
 const source = app.isPackaged ? process.resourcesPath : fileURLToPath(new URL('../../', import.meta.url));
-const { checkRequirements, checkServices, installWidget, provision } = await import(pathToFileURL(join(source, app.isPackaged
+const provisioner = import(pathToFileURL(join(source, app.isPackaged
   ? 'setup/provision.mjs' : 'packages/setup/provision.mjs')).href);
 const services = {
   root: app.isPackaged ? join(source, 'gateway-source') : source,
@@ -30,6 +31,9 @@ let setupIssue = '';
 let setupBusy = false;
 let quitting = false;
 let promptingLink = false;
+let pendingSetup = setupLink(process.argv);
+let setupInstance;
+let setupConnection;
 
 function show(window) {
   if (window.isMinimized()) window.restore();
@@ -55,13 +59,15 @@ function windowBounds() {
   };
 }
 
-function openSetup(issue = '') {
-  if (setup && (setupBusy || !issue)) {
+function openSetup(issue = '', instance) {
+  if (setup && (setupBusy || (!issue && (!instance || instance === setupInstance)))) {
     show(setup);
     return;
   }
   setupIssue = issue;
   setup?.destroy();
+  setupInstance = instance;
+  setupConnection = undefined;
   const parent = assistant?.isVisible() ? assistant : undefined;
   const window = new BrowserWindow({
     parent,
@@ -88,7 +94,13 @@ function openSetup(issue = '') {
   contents.on('will-redirect', (event) => event.preventDefault());
   contents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.on('close', (event) => { if (setupBusy && !quitting) event.preventDefault(); });
-  window.on('closed', () => { if (setup === window) setup = undefined; });
+  window.on('closed', () => {
+    if (setup === window) {
+      setup = undefined;
+      setupInstance = undefined;
+      setupConnection = undefined;
+    }
+  });
   window.once('ready-to-show', () => show(window));
   void window.loadFile(setupFile).catch((error) => {
     if (!quitting && setup === window) dialog.showErrorBox('fhone setup is unavailable', error.message);
@@ -151,13 +163,13 @@ async function confirmLink(window, value) {
   }
 }
 
-function openAssistant(pairingLink) {
+function openAssistant(pairingLink, enrollmentCode) {
   if (!settings.origin) {
     openSetup(settings.issue);
     return;
   }
   if (assistant) {
-    if (pairingLink) void loadGateway(assistant, pairingLink);
+    if (pairingLink || enrollmentCode) void loadGateway(assistant, pairingLink ?? settings.origin, enrollmentCode);
     else show(assistant);
     return;
   }
@@ -205,7 +217,7 @@ function openAssistant(pairingLink) {
   contents.on('did-navigate', (_event, _url, status) => {
     if (status >= 400) gatewayFailed(window, `The gateway returned HTTP ${status}. Check the address and try again.`);
   });
-  void loadGateway(window, pairingLink ?? origin);
+  void loadGateway(window, pairingLink ?? origin, enrollmentCode);
 }
 
 function gatewayFailed(window, issue) {
@@ -214,12 +226,17 @@ function gatewayFailed(window, issue) {
   openSetup(issue);
 }
 
-async function loadGateway(window, origin) {
+async function loadGateway(window, address, enrollmentCode) {
   try {
-    await window.loadURL(origin);
+    await window.loadURL(address);
+    if (enrollmentCode && assistant === window && !quitting) {
+      if (await enrollDesktop(window.webContents, address, enrollmentCode)) await window.loadURL(address);
+    }
     if (assistant === window && !quitting) show(window);
   } catch (error) {
-    gatewayFailed(window, `Could not load the fhone gateway. Check the address and connection, then try again. (${error.code ?? 'Load failed'})`);
+    const issue = enrollmentCode ? 'Could not open and pair fhone. Reopen setup to try again.'
+      : `Could not load the fhone gateway. Check the address and connection, then try again. (${error.code ?? 'Load failed'})`;
+    gatewayFailed(window, issue);
   }
 }
 
@@ -229,6 +246,18 @@ function reloadGateway() {
     return;
   }
   if (!assistant.webContents.isLoadingMainFrame()) void loadGateway(assistant, settings.origin);
+}
+
+function pairPhone() {
+  if (!settings.origin) return;
+  if (assistant) {
+    show(assistant);
+    void assistant.webContents.executeJavaScript(
+      `if (location.origin === ${JSON.stringify(settings.origin)}) location.hash = 'devices'`
+    ).catch(() => {});
+  } else {
+    openAssistant(new URL('/#devices', settings.origin).href);
+  }
 }
 
 function keepOnTop(checked) {
@@ -248,6 +277,7 @@ function trayMenu() {
     { label: 'Keep on top', type: 'checkbox', checked: settings.keepOnTop, enabled: Boolean(settings.origin),
       click: (item) => keepOnTop(item.checked) },
     { label: 'Gateway setup…', click: () => openSetup() },
+    { label: 'Pair phone…', enabled: Boolean(settings.origin), click: pairPhone },
     { label: 'Reload fhone', enabled: Boolean(settings.origin), click: reloadGateway },
     { type: 'separator' },
     { label: 'Quit fhone', click: () => app.quit() }
@@ -264,7 +294,14 @@ function toggleAssistant() {
   }
 }
 
-function start() {
+function openSetupLink(instance) {
+  if (!instance || quitting) return;
+  if (tray) openSetup('', instance);
+  else pendingSetup = instance;
+}
+
+async function start() {
+  const { checkRequirements, checkServices, installWidget, provision } = await provisioner;
   app.userAgentFallback += ` FhoneDesktop/${app.getVersion()}`;
   if (isMac) void app.dock?.hide();
   if (process.platform === 'win32') app.setAppUserModelId('dev.fwdslsh.fhone.desktop');
@@ -276,11 +313,44 @@ function start() {
 
   ipcMain.handle('gateway:read', (event) => {
     ensureSetupSender(event);
-    return { origin: settings.origin, issue: setupIssue || settings.issue, kde: process.platform === 'linux' };
+    return { origin: settings.origin, issue: setupIssue || settings.issue, handoff: Boolean(setupInstance), kde: process.platform === 'linux' };
   });
-  ipcMain.handle('gateway:requirements', (event, mode) => {
+  function setupStatus(connection) {
+    if (!connection || connection.setup === 'unavailable') {
+      return { ok: false, message: 'This OpenCode instance cannot set up the current fhone profile.' };
+    }
+    return { ok: true, installed: connection.setup, message: `OpenCode connected at ${connection.openCodeOrigin}.` };
+  }
+  ipcMain.handle('gateway:requirements', async (event, mode) => {
     ensureSetupSender(event);
+    if (mode === 'opencode') {
+      const window = setup;
+      const instance = setupInstance;
+      const connected = await openCodeSetup(instance).catch(() => undefined);
+      if (setup !== window) return;
+      if (connected) {
+        setupConnection = connected;
+        return setupStatus(connected);
+      }
+      setupConnection = undefined;
+      if (instance) return { ok: false, remote: true, message: 'Enter the OpenCode address and password for the server that opened setup.' };
+    }
     return checkRequirements(mode, services);
+  });
+  ipcMain.handle('gateway:locate', async (event, remote) => {
+    ensureSetupSender(event);
+    if (!setupInstance || setupBusy || typeof remote?.password !== 'string' || !remote.password || remote.password.length > 1000) {
+      return { ok: false, remote: true, message: 'Enter the OpenCode address and password.' };
+    }
+    setupBusy = true;
+    try {
+      setupConnection = await openCodeSetup(setupInstance, remote);
+      return setupStatus(setupConnection);
+    } catch (error) {
+      return { ok: false, remote: true, message: error.message };
+    } finally {
+      setupBusy = false;
+    }
   });
   ipcMain.handle('gateway:check', async (event, { mode, action, input }) => {
     ensureSetupSender(event);
@@ -288,6 +358,16 @@ function start() {
     const window = setup;
     setupBusy = true;
     try {
+      if (mode === 'opencode' && setupConnection) {
+        if (action === 'preview') return await setupConnection.check({ action, connection: speechConnection(input) });
+        if (action === 'catalog') return await setupConnection.check({
+          action, target: input?.target,
+          endpoint: { url: input?.endpoint?.url?.trim(), model: input?.endpoint?.model?.trim() || undefined,
+            token: input?.endpoint?.token?.trim() || undefined }
+        });
+        return { issue: 'Choose a setup check.' };
+      }
+      if (setupInstance) return { issue: 'Connect to the OpenCode instance first.' };
       return await checkServices(mode, services, action, input, message => {
         if (!window.isDestroyed()) window.webContents.send('gateway:progress', message);
       });
@@ -303,9 +383,21 @@ function start() {
     const window = setup;
     let origin;
     let code;
+    let enrollmentCode;
     setupBusy = true;
     try {
-      if (choice?.mode === 'connect') {
+      if (choice?.mode === 'opencode' && setupConnection) {
+        const result = await setupConnection.check({
+          action: 'finish', connection: choice.config ? speechConnection(choice.config) : undefined,
+          verification: choice.verification
+        });
+        if (result.issue) return result.issue;
+        origin = gatewayOrigin(result.url);
+        enrollmentCode = result.code;
+        if (!/^[0-9a-f]{10}$/i.test(enrollmentCode ?? '')) return 'OpenCode did not return a desktop pairing code.';
+      } else if (setupInstance) {
+        return 'Connect to the OpenCode instance first.';
+      } else if (choice?.mode === 'connect') {
         origin = gatewayOrigin(choice.origin);
         code = typeof choice.code === 'string' ? choice.code.trim() : '';
       } else {
@@ -330,9 +422,10 @@ function start() {
     }
     const changed = origin !== settings.origin;
     settings = updated;
+    if (process.platform === 'linux') tray.setContextMenu(trayMenu());
     window.close();
     if (changed) assistant?.destroy();
-    openAssistant(code ? new URL(`/#pair=${code}`, origin).href : undefined);
+    openAssistant(code ? new URL(`/#pair=${code}`, origin).href : undefined, enrollmentCode);
   });
   ipcMain.handle('gateway:widget', async (event) => {
     ensureSetupSender(event);
@@ -359,15 +452,23 @@ function start() {
   tray.on('click', toggleAssistant);
   tray.on('right-click', () => tray.popUpContextMenu(trayMenu()));
   if (process.platform === 'linux') tray.setContextMenu(trayMenu());
-  openAssistant();
+  if (pendingSetup) openSetupLink(pendingSetup);
+  else openAssistant();
+  pendingSetup = undefined;
 }
 
 app.setName('fhone');
 if (app.requestSingleInstanceLock()) {
+  if (app.isPackaged && !isMac) app.setAsDefaultProtocolClient('fhone');
   app.on('before-quit', () => { quitting = true; });
   app.on('window-all-closed', () => {});
-  app.on('activate', () => { if (tray && !quitting) openAssistant(); });
-  app.on('second-instance', () => { if (tray && !quitting) openAssistant(); });
+  app.on('open-url', (event, url) => { event.preventDefault(); openSetupLink(setupLink([url])); });
+  app.on('activate', () => { if (tray && !quitting) setup ? show(setup) : openAssistant(); });
+  app.on('second-instance', (_event, args) => {
+    const instance = setupLink(args);
+    if (instance) openSetupLink(instance);
+    else if (tray && !quitting) setup ? show(setup) : openAssistant();
+  });
   void app.whenReady().then(start);
 } else {
   app.quit();

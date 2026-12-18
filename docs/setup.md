@@ -34,7 +34,7 @@ Each release includes a `SHA256SUMS` file. The macOS and Windows builds may prom
 
 Docker runs discovery and testing in a temporary container using the gateway image and network. Local OpenCode setup checks its background service and runs speech testing on the same computer before installing the plugin.
 
-If the plugin is already installed on your OpenCode host, you can [ask your OpenCode agent to finish setup](https://github.com/fwdslsh/fhone/tree/main/packages/opencode-plugin#ask-opencode-to-set-up-fhone). Enter the speech settings in a private host file and pair from the app or your own terminal.
+If the plugin is already installed, ask OpenCode **Set up fhone** and open the link it provides. Fhone selects your local OpenCode instance, takes you through the voice test, and pairs the desktop when you select **Finish**. [OpenCode setup](https://github.com/fwdslsh/fhone/tree/main/packages/opencode-plugin#ask-opencode-to-set-up-fhone)
 
 The macOS menu-bar and Windows tray clients are part of the app. KDE users can install the widget with the CLI below or from desktop setup when running it on Plasma.
 

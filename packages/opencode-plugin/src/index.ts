@@ -10,7 +10,7 @@ import { pairingLink } from '../../protocol/src/index';
 import { gatewayConfig, type OpenCodeConfig } from '../../gateway/src/config';
 import { createGateway } from '../../gateway/src/main';
 import { Store } from '../../gateway/src/store';
-import { registerSetupTool } from './setup-tool';
+import { createSetup, registerSetupTool, setupInput } from './setup-tool';
 
 const id = 'fhone';
 const webRoot = fileURLToPath(new URL('../../web/', import.meta.url));
@@ -42,7 +42,13 @@ const rpc = Rpc.define({
   methods: {
     status: {
       input: emptyInput,
-      output: { type: 'object', required: ['url'], properties: { url: { type: 'string' } } }
+      output: { type: 'object', required: ['url', 'instanceId', 'setup'], properties: {
+        url: { type: 'string' }, instanceId: { type: 'string' }, setup: { type: 'string' }
+      } }
+    },
+    setup: {
+      input: setupInput,
+      output: { type: 'object', additionalProperties: true }
     },
     pair: {
       input: emptyInput,
@@ -88,9 +94,8 @@ async function start(options: z.output<typeof optionsSchema>, db: string) {
   }
   env.wasm.wasmPaths = new URL('./', import.meta.url).href;
   const config = await gatewayConfig(db, options.configPath, setupConfig);
-  let openCode: OpenCodeConfig | undefined;
+  const openCode = await hostConnection();
   if (!options.configPath && config.projects.default && !config.projects.default.adapter && !config.agents.local) {
-    openCode = await hostConnection();
     if (openCode) {
       config.agents.local = openCode;
       config.projects.default.adapter = 'local';
@@ -102,7 +107,8 @@ async function start(options: z.output<typeof optionsSchema>, db: string) {
     const url = new URL(options.publicOrigin ?? gateway.server.url.href);
     if (url.hostname === '0.0.0.0') url.hostname = '127.0.0.1';
     if (url.hostname === '[::]') url.hostname = '[::1]';
-    return { gateway, store, openCode, db, url: url.href };
+    const host = { gateway, store, openCode, url: url.href };
+    return { ...host, setup: createSetup(host) };
   } catch (error) {
     store.db.close();
     throw error;
@@ -159,7 +165,8 @@ export default Plugin.define({
     }
     try {
       registrations.push(await ctx.rpc.register(rpc, {
-        status: async () => ({ url: running.url }),
+        status: async () => running.setup.status(),
+        setup: async (input, context) => running.setup.handle(input, context.signal),
         pair: async () => {
           const pairing = running.store.issueCode();
           return {

@@ -14,6 +14,9 @@
     "dist:win": "npm run build:plugin && electron-builder --win",
     "dist:linux": "npm run build:plugin && electron-builder --linux"
   },
+  "dependencies": {
+    "@opencode/client": "2.2.6"
+  },
   "devDependencies": {
     "electron": "45.7.0",
     "electron-builder": "26.18.0"
@@ -24,6 +27,7 @@
   "build": {
     "appId": "dev.fwdslsh.fhone.desktop",
     "productName": "fhone",
+    "protocols": [{ "name": "fhone setup", "schemes": ["fhone"] }],
     "extraResources": [
       { "from": "../../LICENSE", "to": "LICENSE" },
       { "from": "../setup", "to": "setup", "filter": ["provision.mjs"] },
@@ -44,6 +48,7 @@
     "files": [
       "main.mjs",
       "settings.mjs",
+      "opencode-setup.mjs",
       "setup.html",
       "setup.css",
       "setup.js",

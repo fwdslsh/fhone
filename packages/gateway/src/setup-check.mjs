@@ -119,7 +119,7 @@ export async function setupPreview(input, signal) {
     input.opencode ? checkOpenCode(input.opencode, signal) : undefined,
     checkSpeech(input, signal)
   ]);
-  return { ...speech, openCodeIssue };
+  return openCodeIssue ? { ...speech, openCodeIssue } : speech;
 }
 
 if (import.meta.main) {

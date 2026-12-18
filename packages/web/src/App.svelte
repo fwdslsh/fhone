@@ -706,6 +706,12 @@
   }
 
   function readPairingLink() {
+    if (isDesktopCompanion && token && location.hash === '#devices') {
+      history.replaceState(history.state, '', location.pathname + location.search);
+      go('settings');
+      showSettingsPage('devices');
+      return;
+    }
     const params = new URLSearchParams(location.hash.slice(1));
     const invite = params.get('pair');
     const path = location.pathname + location.search;

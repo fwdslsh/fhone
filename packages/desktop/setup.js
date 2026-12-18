@@ -6,6 +6,10 @@ let busy = false;
 let checking = false;
 let ready = false;
 let tested = false;
+let installed;
+let handoff = false;
+let needsAddress = false;
+let verification;
 let previewUrl;
 let requirementRequest = 0;
 
@@ -27,28 +31,33 @@ function currentMode() {
 function updateFields() {
   const mode = currentMode();
   const ownGateway = mode !== 'connect';
-  const showForm = ownGateway && ready;
+  const showForm = ownGateway && ready && installed !== 'ready';
   const auth = item('auth').value;
   active('requirements', ownGateway);
+  active('remote-opencode', mode === 'opencode' && needsAddress, busy || mode !== 'opencode' || !needsAddress);
   active('connect', !ownGateway, busy || ownGateway);
   active('docker', showForm && mode === 'docker', busy || !showForm || mode !== 'docker');
-  active('opencode', showForm && mode === 'opencode');
+  active('opencode', showForm && mode === 'opencode' && !installed);
   active('basic', mode === 'docker' && auth === 'basic');
   active('bearer', mode === 'docker' && auth === 'bearer');
   active('speech', showForm);
   for (const section of item('speech').querySelectorAll('fieldset')) section.disabled = !showForm || busy;
   for (const button of helpButtons) button.hidden = checking || ready || button.dataset.help !== mode;
+  item('retry').hidden = needsAddress;
   item('retry').disabled = checking || busy;
+  item('modes').hidden = handoff;
   item('modes').disabled = busy;
   item('widget').disabled = busy;
   item('test').hidden = !showForm;
   item('test').disabled = busy;
-  item('submit').textContent = ownGateway ? 'Set up and connect' : 'Connect';
-  item('submit').disabled = busy || (ownGateway && (!ready || !tested));
+  item('test').textContent = installed ? 'Test voice' : 'Test and preview';
+  item('submit').textContent = installed === 'ready' ? 'Open fhone' : installed ? 'Finish' : ownGateway ? 'Set up and connect' : 'Connect';
+  item('submit').disabled = busy || (ownGateway && (!ready || (installed !== 'ready' && !tested)));
 }
 
 function resetTest() {
   tested = false;
+  verification = undefined;
   active('test-result', false);
   const player = item('preview');
   player.removeAttribute('src');
@@ -63,6 +72,8 @@ async function requirements() {
   const mode = currentMode();
   checking = mode !== 'connect';
   ready = false;
+  installed = undefined;
+  needsAddress = false;
   resetTest();
   updateFields();
   if (mode === 'connect') return;
@@ -70,8 +81,7 @@ async function requirements() {
   try {
     const result = await window.gatewaySetup.requirements(mode);
     if (request !== requirementRequest) return;
-    ready = result.ok;
-    message('requirement-status', result.message);
+    showRequirements(result);
   } catch {
     if (request === requirementRequest) message('requirement-status', 'Could not check this computer. Try again.');
   } finally {
@@ -80,6 +90,14 @@ async function requirements() {
       updateFields();
     }
   }
+}
+
+function showRequirements(result) {
+  ready = result.ok;
+  installed = result.installed;
+  needsAddress = result.remote === true;
+  message('requirement-status', result.message);
+  updateFields();
 }
 
 async function run(action, start, success = '') {
@@ -122,7 +140,9 @@ function showTest(result) {
   const checks = [
     result.openCodeIssue ?? 'OpenCode connection verified.',
     result.speechIssue ?? 'Speech preview generated.',
-    result.transcriptionIssue ?? (result.transcript ? `Transcription heard “${result.transcript}”` : 'Transcription will run once speech can generate a sample.')
+    result.transcriptionIssue ?? (result.transcript
+      ? installed ? 'Transcription verified.' : `Transcription heard “${result.transcript}”`
+      : 'Transcription will run once speech can generate a sample.')
   ];
   item('test-details').replaceChildren(...checks.map(text => {
     const entry = document.createElement('li');
@@ -139,17 +159,33 @@ function showTest(result) {
   }
   active('test-result', true);
   tested = Boolean(result.audio && result.transcript && !result.openCodeIssue && !result.speechIssue && !result.transcriptionIssue);
+  verification = result.verification;
 }
 
 window.gatewaySetup.onProgress(text => message('status', text));
-window.gatewaySetup.read().then(({ origin, issue, kde }) => {
+window.gatewaySetup.read().then(({ origin, issue, kde, handoff: fromOpenCode }) => {
+  handoff = fromOpenCode;
+  if (handoff) {
+    form.elements.mode.value = 'opencode';
+    item('intro').textContent = 'Set up fhone for your OpenCode instance.';
+  }
   item('origin').value = origin;
-  item('widget').hidden = !kde;
+  item('widget').hidden = handoff || !kde;
   message('error', issue);
   updateFields();
+  if (handoff) void requirements();
 }).catch(() => message('error', 'Gateway settings are unavailable. Close and reopen this window.'));
 
 item('retry').addEventListener('click', () => void requirements());
+item('remote-connect').addEventListener('click', () => {
+  if (!item('remote-url').reportValidity() || !item('remote-password').reportValidity()) return;
+  const remote = { url: item('remote-url').value, password: item('remote-password').value };
+  void run(async () => {
+    const result = await window.gatewaySetup.locate(remote);
+    showRequirements(result);
+    if (result.ok) item('remote-password').value = '';
+  }, 'Connecting to OpenCode…');
+});
 item('modes').addEventListener('change', () => {
   message('error', '');
   message('status', '');
@@ -210,10 +246,11 @@ item('test').addEventListener('click', () => {
 
 form.addEventListener('submit', event => {
   event.preventDefault();
+  if (needsAddress) { item('remote-connect').click(); return; }
   const mode = currentMode();
-  if (mode !== 'connect' && (!ready || !tested)) return;
+  if (mode !== 'connect' && (!ready || (installed !== 'ready' && !tested))) return;
   const choice = mode === 'connect'
     ? { mode, origin: item('origin').value, code: item('code').value }
-    : { mode, config: draft(mode) };
+    : { mode, config: installed === 'ready' ? undefined : draft(mode), verification };
   void run(() => window.gatewaySetup.save(choice), mode === 'connect' ? 'Connecting…' : 'Preparing the gateway…');
 });
