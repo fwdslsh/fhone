@@ -23,14 +23,15 @@ Each release includes a `SHA256SUMS` file. The macOS and Windows builds may prom
 
    | Choice | What you need |
    | --- | --- |
+   | Run on this computer | An [OpenCode Console API key](https://opencode.ai/console) from a workspace with pay-as-you-go credits. The desktop app includes OpenCode and the fhone gateway. |
    | Connect existing | The gateway address and, for a new device, a pairing code from its host or another paired device. |
    | Set up Docker | Docker running with Compose, an OpenCode 2 server the container can reach, and your speech services. |
    | Use local OpenCode | OpenCode 2 installed on this computer and your speech services. Setup installs the plugin and restarts the local OpenCode background service. |
 
-3. For a new gateway, follow the host check first. Install or start the required service if prompted, then select **Check again**.
-4. Enter the transcription and speech service addresses, including any API prefix such as `/v1`. Use **Find models** and **Find voices** to load provider suggestions, or enter the IDs directly.
-5. Select **Test and preview**. Fhone checks OpenCode, generates a short sample, and sends that sample to transcription. Listen to the preview and confirm that each service passed. You can correct a field and test again with the rest of your entries intact.
-6. Select **Set up and connect**, then **Pair device**. Setup carries the one-time code into the pairing screen.
+
+For **Run on this computer**, enter your key, select **Test and preview**, then **Finish**. Fhone pairs the desktop automatically. Select **Use my own speech services** to enter separate endpoints and optionally connect an OpenAI chat model with an API key. Dedicated OpenCode keeps its settings, sessions, and gateway pairing in the desktop app’s data folder. It runs while fhone is in the tray and listens only on this computer. Use a shared gateway to pair a phone.
+
+For Docker or a local OpenCode installation, follow the host check, then enter your transcription and speech addresses, including any API prefix such as `/v1`. Use **Find models** and **Find voices** for provider suggestions. Select **Test and preview** to hear a sample and verify transcription. Then select **Set up and connect** and follow the pairing prompt.
 
 Docker runs discovery and testing in a temporary container using the gateway image and network. Local OpenCode setup checks its background service and runs speech testing on the same computer before installing the plugin.
 

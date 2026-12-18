@@ -32,16 +32,23 @@ function updateFields() {
   const mode = currentMode();
   const ownGateway = mode !== 'connect';
   const showForm = ownGateway && ready && installed !== 'ready';
+  const customSpeech = item('custom-speech').checked;
+  const showSpeech = showForm && (mode !== 'managed' || customSpeech);
   const auth = item('auth').value;
   active('requirements', ownGateway);
   active('remote-opencode', mode === 'opencode' && needsAddress, busy || mode !== 'opencode' || !needsAddress);
   active('connect', !ownGateway, busy || ownGateway);
   active('docker', showForm && mode === 'docker', busy || !showForm || mode !== 'docker');
+  active('managed', showForm && mode === 'managed', busy || !showForm || mode !== 'managed');
+  active('console-help', !customSpeech);
+  active('custom-help', customSpeech);
+  item('model-key-label').textContent = customSpeech ? 'OpenAI API key (optional)' : 'OpenCode Console API key';
+  item('model-key').required = !customSpeech;
   active('opencode', showForm && mode === 'opencode' && !installed);
   active('basic', mode === 'docker' && auth === 'basic');
   active('bearer', mode === 'docker' && auth === 'bearer');
-  active('speech', showForm);
-  for (const section of item('speech').querySelectorAll('fieldset')) section.disabled = !showForm || busy;
+  active('speech', showSpeech);
+  for (const section of item('speech').querySelectorAll('fieldset')) section.disabled = !showSpeech || busy;
   for (const button of helpButtons) button.hidden = checking || ready || button.dataset.help !== mode;
   item('retry').hidden = needsAddress;
   item('retry').disabled = checking || busy;
@@ -50,7 +57,7 @@ function updateFields() {
   item('widget').disabled = busy;
   item('test').hidden = !showForm;
   item('test').disabled = busy;
-  item('test').textContent = installed ? 'Test voice' : 'Test and preview';
+  item('test').textContent = installed && mode === 'opencode' ? 'Test voice' : 'Test and preview';
   item('submit').textContent = installed === 'ready' ? 'Open fhone' : installed ? 'Finish' : ownGateway ? 'Set up and connect' : 'Connect';
   item('submit').disabled = busy || (ownGateway && (!ready || (installed !== 'ready' && !tested)));
 }
@@ -77,7 +84,7 @@ async function requirements() {
   resetTest();
   updateFields();
   if (mode === 'connect') return;
-  message('requirement-status', 'Checking this computer…');
+  message('requirement-status', mode === 'managed' ? 'Starting dedicated OpenCode…' : 'Checking this computer…');
   try {
     const result = await window.gatewaySetup.requirements(mode);
     if (request !== requirementRequest) return;
@@ -128,6 +135,7 @@ function endpoint(prefix) {
 
 function draft(mode) {
   return {
+    ...(mode === 'managed' ? { modelKey: item('model-key').value, customSpeech: item('custom-speech').checked } : {}),
     opencode: mode === 'docker' ? {
       url: item('opencode-url').value, auth: item('auth').value, username: item('username').value,
       password: item('password').value, token: item('opencode-token').value
@@ -163,17 +171,17 @@ function showTest(result) {
 }
 
 window.gatewaySetup.onProgress(text => message('status', text));
-window.gatewaySetup.read().then(({ origin, issue, kde, handoff: fromOpenCode }) => {
+window.gatewaySetup.read().then(({ origin, managed, issue, kde, handoff: fromOpenCode }) => {
   handoff = fromOpenCode;
   if (handoff) {
     form.elements.mode.value = 'opencode';
     item('intro').textContent = 'Set up fhone for your OpenCode instance.';
-  }
+  } else if (managed) form.elements.mode.value = 'managed';
   item('origin').value = origin;
   item('widget').hidden = handoff || !kde;
   message('error', issue);
   updateFields();
-  if (handoff) void requirements();
+  if (handoff || managed) void requirements();
 }).catch(() => message('error', 'Gateway settings are unavailable. Close and reopen this window.'));
 
 item('retry').addEventListener('click', () => void requirements());
@@ -210,6 +218,9 @@ for (const button of helpButtons) {
     window.gatewaySetup.installHelp(button.dataset.help).catch(() => message('error', 'Could not open the instructions.'));
   });
 }
+item('console').addEventListener('click', () => {
+  window.gatewaySetup.installHelp('console').catch(() => message('error', 'Could not open OpenCode Console.'));
+});
 for (const button of catalogButtons) {
   button.addEventListener('click', () => {
     const target = button.dataset.catalog;

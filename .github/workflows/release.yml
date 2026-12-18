@@ -102,6 +102,7 @@ jobs:
         run: |
           npm ci
           npm test
+          npm run prepare:opencode -- "$ARCH"
           npm version "$VERSION" --no-git-tag-version --ignore-scripts --allow-same-version
           args=()
           if [[ "$TARGET" == mac ]]; then

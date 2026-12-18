@@ -12,7 +12,7 @@ cd packages/desktop
 npm ci
 ```
 
-Run `npm run dist:mac` to build a macOS disk image, `npm run dist:win` for a Windows installer, or `npm run dist:linux` for a Linux AppImage. Downloads go in `packages/desktop/dist/`. Use `npm start` to launch a development copy.
+Run `npm run dist:mac` to build a macOS disk image, `npm run dist:win` for a Windows installer, or `npm run dist:linux` for a Linux AppImage. Downloads go in `packages/desktop/dist/`. Each build fetches the pinned native OpenCode binary for its target. For development, run `npm run build:plugin` and `npm run prepare:opencode` before `npm start` to test dedicated setup.
 
 On first launch, choose a hosting option or enter the address of an existing gateway. Use HTTPS for remote gateways. Local gateways can use HTTP.
 

@@ -29,7 +29,9 @@ export function matchesOrigin(value, origin) {
 export function readSettings(path) {
   try {
     const saved = JSON.parse(readFileSync(path, 'utf8'));
-    return { origin: gatewayOrigin(saved.origin), keepOnTop: saved.keepOnTop === true };
+    const origin = gatewayOrigin(saved.origin);
+    return { origin, keepOnTop: saved.keepOnTop === true,
+      ...(saved.managed === true && new URL(origin).hostname === '127.0.0.1' ? { managed: true } : {}) };
   } catch (error) {
     return {
       origin: '',

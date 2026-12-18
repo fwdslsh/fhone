@@ -10,9 +10,10 @@
     "start": "electron .",
     "test": "node --test settings.test.mjs",
     "build:plugin": "bun --cwd ../.. run package:opencode",
-    "dist:mac": "npm run build:plugin && electron-builder --mac",
-    "dist:win": "npm run build:plugin && electron-builder --win",
-    "dist:linux": "npm run build:plugin && electron-builder --linux"
+    "prepare:opencode": "node prepare-opencode.mjs",
+    "dist:mac": "npm run build:plugin && npm run prepare:opencode && electron-builder --mac",
+    "dist:win": "npm run build:plugin && npm run prepare:opencode && electron-builder --win",
+    "dist:linux": "npm run build:plugin && npm run prepare:opencode && electron-builder --linux"
   },
   "dependencies": {
     "@opencode/client": "2.2.6"
@@ -32,6 +33,7 @@
       { "from": "../../LICENSE", "to": "LICENSE" },
       { "from": "../setup", "to": "setup", "filter": ["provision.mjs"] },
       { "from": "../opencode-plugin/dist/fhone-opencode-plugin", "to": "opencode-plugin" },
+      { "from": "build-resources/opencode", "to": "opencode-runtime" },
       {
         "from": "../..",
         "to": "gateway-source",
@@ -49,6 +51,7 @@
       "main.mjs",
       "settings.mjs",
       "opencode-setup.mjs",
+      "managed-opencode.mjs",
       "setup.html",
       "setup.css",
       "setup.js",

@@ -18,6 +18,7 @@
       <fieldset id="modes">
         <legend>Gateway</legend>
         <label><input type="radio" name="mode" value="connect" checked> Connect existing</label>
+        <label><input type="radio" name="mode" value="managed"> Run on this computer</label>
         <label><input type="radio" name="mode" value="docker"> Set up Docker</label>
         <label><input type="radio" name="mode" value="opencode"> Use local OpenCode</label>
       </fieldset>
@@ -65,6 +66,17 @@
         </fieldset>
       </fieldset>
       <p id="opencode" hidden>Fhone will install its plugin and restart the local OpenCode background service when you connect.</p>
+      <fieldset id="managed" disabled hidden>
+        <legend>Model and voice</legend>
+        <label for="model-key" id="model-key-label">OpenCode Console API key</label>
+        <input id="model-key" type="password" maxlength="1000" autocomplete="off" spellcheck="false">
+        <div id="console-help">
+          <p>OpenCode Console provides the chat model and AI-generated voice with one API key. Usage is billed by OpenCode.</p>
+          <button id="console" class="help" type="button">Get an API key</button>
+        </div>
+        <p id="custom-help" hidden>Leave the key blank to use the chat model already available to the desktop app.</p>
+        <label><input type="checkbox" id="custom-speech"> Use my own speech services</label>
+      </fieldset>
       <div id="speech" hidden>
         <fieldset disabled>
           <legend>Speech to text</legend>

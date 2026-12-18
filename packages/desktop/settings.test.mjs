@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import { createServer } from 'node:http';
 import { gatewayOrigin, matchesOrigin, readSettings, writeSettings } from './settings.mjs';
 import { openCodeSetup, setupLink } from './opencode-setup.mjs';
+import { managedSpeech } from './managed-opencode.mjs';
 
 test('accepts only a setup link containing the fhone instance identifier', () => {
   const id = '550e8400-e29b-41d4-a716-446655440000';
@@ -63,5 +64,19 @@ test('recovers from missing or malformed settings and replaces valid preferences
   assert.deepEqual(readSettings(path), first);
   writeSettings(path, next);
   assert.deepEqual(readSettings(path), next);
+  const dedicated = { origin: 'http://127.0.0.1:12345', keepOnTop: true, managed: true };
+  writeSettings(path, dedicated);
+  assert.deepEqual(readSettings(path), dedicated);
+  writeSettings(path, { ...next, managed: true });
+  assert.deepEqual(readSettings(path), next);
   assert.equal(existsSync(`${path}.tmp`), false);
+});
+
+test('only uses the Console key at the built-in speech service', () => {
+  assert.throws(() => managedSpeech({ modelKey: ' ' }), /OpenCode Console API key/);
+  assert.equal(managedSpeech({ customSpeech: true }), undefined);
+  const speech = managedSpeech({ modelKey: ' key ', stt: { url: 'https://another.example.com' } });
+  assert.equal(speech.stt.url, 'https://opencode.ai/inference/openai/v1');
+  assert.equal(speech.tts.url, speech.stt.url);
+  assert.equal(speech.tts.token, 'key');
 });

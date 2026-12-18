@@ -26,3 +26,11 @@ Use a test OpenCode instance and speech endpoints. Local OpenCode setup restarts
 2. [ ] Add a reachable OpenCode address and both speech endpoints. Try **Find models** or **Find voices**, then select **Test and preview**. Confirm the sample plays and transcription displays text. Try a bad credential, correct it, and verify the other fields retain their values.
 3. [ ] Select **Set up and connect**. Confirm the pairing screen already has the code. Pair and start a conversation to verify a spoken reply.
 4. [ ] Repeat with **Use local OpenCode**. Restart the selected host and check that fhone reconnects with the same pairing and voice profile.
+
+## Test dedicated OpenCode
+
+1. [ ] Launch a fresh desktop profile and select **Run on this computer**. Confirm it starts without Docker or OpenCode on `PATH`.
+2. [ ] Enter an OpenCode Console key with pay-as-you-go credits. Select **Test and preview**, then **Finish**. Start a conversation and check that a reply plays without entering a pairing code. For your own speech endpoints, enable **Use my own speech services** first.
+3. [ ] Quit fhone from the tray and confirm the dedicated OpenCode process exits. Relaunch and open your session from history. Confirm fhone kept the pairing and voice profile.
+
+On Linux, build the plugin and OpenCode runtime as described in [desktop clients](clients.md), then run `xvfb-run -a bun tests/managed-desktop-smoke.ts` from the repo root. The automated test uses an isolated profile and local model and speech fixtures.

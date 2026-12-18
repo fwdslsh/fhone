@@ -5,6 +5,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { join } from 'node:path';
 import { gatewayOrigin, matchesOrigin, readSettings, writeSettings } from './settings.mjs';
 import { enrollDesktop, openCodeSetup, setupLink, speechConnection } from './opencode-setup.mjs';
+import { ManagedOpenCode, managedSpeech } from './managed-opencode.mjs';
 
 const isMac = process.platform === 'darwin';
 const setupFile = fileURLToPath(new URL('./setup.html', import.meta.url));
@@ -20,10 +21,12 @@ const services = {
 };
 const installLinks = new Map([
   ['docker', 'https://docs.docker.com/compose/install/'],
-  ['opencode', 'https://opencode.ai/docs/#install']
+  ['opencode', 'https://opencode.ai/docs/#install'],
+  ['console', 'https://opencode.ai/console']
 ]);
 let settingsFile;
 let settings;
+let dedicated;
 let tray;
 let assistant;
 let setup;
@@ -99,6 +102,7 @@ function openSetup(issue = '', instance) {
       setup = undefined;
       setupInstance = undefined;
       setupConnection = undefined;
+      if (!settings.managed) void dedicated.stop();
     }
   });
   window.once('ready-to-show', () => show(window));
@@ -166,6 +170,17 @@ async function confirmLink(window, value) {
 function openAssistant(pairingLink, enrollmentCode) {
   if (!settings.origin) {
     openSetup(settings.issue);
+    return;
+  }
+  if (settings.managed && dedicated.origin !== settings.origin) {
+    const origin = settings.origin;
+    void dedicated.start().then(() => {
+      if (quitting || settings.origin !== origin || !settings.managed) return;
+      if (dedicated.origin !== origin) throw new Error('The dedicated gateway address changed. Select Run on this computer to reconnect.');
+      openAssistant(pairingLink, enrollmentCode);
+    }).catch(error => {
+      if (!quitting && settings.managed && settings.origin === origin) openSetup(error.message);
+    });
     return;
   }
   if (assistant) {
@@ -262,7 +277,7 @@ function pairPhone() {
 
 function keepOnTop(checked) {
   try {
-    const updated = { origin: settings.origin, keepOnTop: checked };
+    const updated = { ...settings, keepOnTop: checked };
     writeSettings(settingsFile, updated);
     settings = updated;
     assistant?.setAlwaysOnTop(checked);
@@ -277,7 +292,7 @@ function trayMenu() {
     { label: 'Keep on top', type: 'checkbox', checked: settings.keepOnTop, enabled: Boolean(settings.origin),
       click: (item) => keepOnTop(item.checked) },
     { label: 'Gateway setup…', click: () => openSetup() },
-    { label: 'Pair phone…', enabled: Boolean(settings.origin), click: pairPhone },
+    { label: 'Pair phone…', enabled: Boolean(settings.origin) && !settings.managed, click: pairPhone },
     { label: 'Reload fhone', enabled: Boolean(settings.origin), click: reloadGateway },
     { type: 'separator' },
     { label: 'Quit fhone', click: () => app.quit() }
@@ -310,22 +325,44 @@ async function start() {
   mkdirSync(path, { recursive: true });
   settingsFile = join(path, 'gateway.json');
   settings = readSettings(settingsFile);
+  dedicated = new ManagedOpenCode({
+    directory: join(path, 'managed'),
+    binary: join(source, app.isPackaged ? 'opencode-runtime' : 'packages/desktop/build-resources/opencode',
+      process.platform === 'win32' ? 'opencode.exe' : 'opencode'),
+    plugin: services.plugin,
+    onExit: () => {
+      if (!quitting && settings.managed && assistant) gatewayFailed(assistant, 'Dedicated OpenCode stopped. Reopen fhone to start it again.');
+    }
+  });
 
   ipcMain.handle('gateway:read', (event) => {
     ensureSetupSender(event);
-    return { origin: settings.origin, issue: setupIssue || settings.issue, handoff: Boolean(setupInstance), kde: process.platform === 'linux' };
+    return { origin: settings.origin, managed: settings.managed, issue: setupIssue || settings.issue,
+      handoff: Boolean(setupInstance), kde: process.platform === 'linux' };
   });
-  function setupStatus(connection) {
+  function setupStatus(connection, message) {
     if (!connection || connection.setup === 'unavailable') {
       return { ok: false, message: 'This OpenCode instance cannot set up the current fhone profile.' };
     }
-    return { ok: true, installed: connection.setup, message: `OpenCode connected at ${connection.openCodeOrigin}.` };
+    return { ok: true, installed: connection.setup, message: message ?? `OpenCode connected at ${connection.openCodeOrigin}.` };
   }
   ipcMain.handle('gateway:requirements', async (event, mode) => {
     ensureSetupSender(event);
+    if (mode === 'managed' && !setupInstance) {
+      try {
+        const connection = await dedicated.start();
+        return setupStatus(await connection.status(), 'Dedicated OpenCode is ready on this computer.');
+      } catch (error) {
+        return { ok: false, message: error.message };
+      }
+    }
     if (mode === 'opencode') {
       const window = setup;
       const instance = setupInstance;
+      if (instance && dedicated.connection?.instanceId === instance) {
+        setupConnection = dedicated.connection;
+        return setupStatus(await setupConnection.status(), 'Dedicated OpenCode is ready on this computer.');
+      }
       const connected = await openCodeSetup(instance).catch(() => undefined);
       if (setup !== window) return;
       if (connected) {
@@ -358,9 +395,19 @@ async function start() {
     const window = setup;
     setupBusy = true;
     try {
-      if (mode === 'opencode' && setupConnection) {
-        if (action === 'preview') return await setupConnection.check({ action, connection: speechConnection(input) });
-        if (action === 'catalog') return await setupConnection.check({
+      const managed = mode === 'managed' && !setupInstance;
+      const connection = managed ? await dedicated.start() : mode === 'opencode' ? setupConnection : undefined;
+      if (connection) {
+        if (action === 'preview') {
+          let speech;
+          if (managed) {
+            speech = managedSpeech(input);
+            const issue = await dedicated.checkModel(input?.modelKey, input?.customSpeech === true);
+            if (issue) return { issue };
+          }
+          return await connection.check({ action, connection: speech ?? speechConnection(input) });
+        }
+        if (action === 'catalog') return await connection.check({
           action, target: input?.target,
           endpoint: { url: input?.endpoint?.url?.trim(), model: input?.endpoint?.model?.trim() || undefined,
             token: input?.endpoint?.token?.trim() || undefined }
@@ -384,15 +431,21 @@ async function start() {
     let origin;
     let code;
     let enrollmentCode;
+    const dedicatedChoice = choice?.mode === 'managed' && !setupInstance;
+    let managed = dedicatedChoice;
     setupBusy = true;
     try {
-      if (choice?.mode === 'opencode' && setupConnection) {
-        const result = await setupConnection.check({
-          action: 'finish', connection: choice.config ? speechConnection(choice.config) : undefined,
-          verification: choice.verification
+      const connection = dedicatedChoice ? await dedicated.start() : choice?.mode === 'opencode' ? setupConnection : undefined;
+      if (connection) {
+        const config = choice.config;
+        const speech = config && ((dedicatedChoice && managedSpeech(config)) || speechConnection(config));
+        const result = await connection.check({
+          action: 'finish', connection: speech, verification: choice.verification
         });
         if (result.issue) return result.issue;
         origin = gatewayOrigin(result.url);
+        managed ||= connection === dedicated.connection;
+        if (managed && origin !== dedicated.origin) return 'Dedicated OpenCode returned an unexpected gateway address.';
         enrollmentCode = result.code;
         if (!/^[0-9a-f]{10}$/i.test(enrollmentCode ?? '')) return 'OpenCode did not return a desktop pairing code.';
       } else if (setupInstance) {
@@ -414,7 +467,7 @@ async function start() {
       setupBusy = false;
     }
     if (quitting || setup !== window) return;
-    const updated = { origin, keepOnTop: settings.keepOnTop };
+    const updated = { origin, keepOnTop: settings.keepOnTop, ...(managed ? { managed: true } : {}) };
     try {
       writeSettings(settingsFile, updated);
     } catch {
@@ -460,7 +513,13 @@ async function start() {
 app.setName('fhone');
 if (app.requestSingleInstanceLock()) {
   if (app.isPackaged && !isMac) app.setAsDefaultProtocolClient('fhone');
-  app.on('before-quit', () => { quitting = true; });
+  app.on('before-quit', (event) => {
+    quitting = true;
+    if (dedicated?.active) {
+      event.preventDefault();
+      void dedicated.stop().finally(() => app.quit());
+    }
+  });
   app.on('window-all-closed', () => {});
   app.on('open-url', (event, url) => { event.preventDefault(); openSetupLink(setupLink([url])); });
   app.on('activate', () => { if (tray && !quitting) setup ? show(setup) : openAssistant(); });

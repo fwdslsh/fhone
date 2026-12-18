@@ -24,7 +24,8 @@ label span { color: var(--muted); font-weight: 400; }
 #basic, #bearer { padding: 0; border: 0; }
 #connect { border: 0; padding: 3px 0; }
 input, select, button { border-radius: 6px; font: inherit; }
-input:not([type=radio]), select { min-width: 0; padding: 8px 10px; border: 1px solid var(--border); background: #202d24; color: inherit; }
+input:not([type=radio], [type=checkbox]), select { min-width: 0; padding: 8px 10px; border: 1px solid var(--border); background: #202d24; color: inherit; }
+#managed input[type=checkbox] { accent-color: var(--accent); }
 footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 5px; }
 button { padding: 9px 15px; color: #19291e; background: var(--accent); border: 1px solid transparent; font-weight: 670; cursor: pointer; }
 button:disabled { opacity: .55; cursor: default; }

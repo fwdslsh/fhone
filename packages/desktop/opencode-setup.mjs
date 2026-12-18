@@ -18,7 +18,7 @@ export function setupLink(args = []) {
   }
 }
 
-export async function openCodeSetup(instanceId, remote) {
+export async function openCodeSetup(instanceId, remote, signal) {
   const service = remote ? undefined : await Service.discover({ version: version => /^2\./.test(version) });
   if (!remote && !service?.auth?.password) return;
   const origin = gatewayOrigin(remote?.url ?? service.url);
@@ -26,13 +26,13 @@ export async function openCodeSetup(instanceId, remote) {
     ? `Basic ${Buffer.from(`opencode:${remote.password}`).toString('base64')}`
     : new Headers(Service.headers(service)).get('Authorization');
   if (!authorization) return;
-  const request = async (method, input, timeout) => {
+  const request = async (method, input, timeout, abort) => {
     let response;
     try {
       response = await fetch(new URL(`/api/rpc/fhone/${method}`, origin), {
         method: 'POST', headers: { Authorization: authorization, 'Content-Type': 'application/json' },
         body: JSON.stringify(input === undefined ? {} : { input }), redirect: 'error',
-        signal: AbortSignal.timeout(timeout)
+        signal: abort ? AbortSignal.any([AbortSignal.timeout(timeout), abort]) : AbortSignal.timeout(timeout)
       });
     } catch {
       throw new Error('Could not reach OpenCode at this address.');
@@ -46,13 +46,14 @@ export async function openCodeSetup(instanceId, remote) {
     if (!data?.output) throw new Error('OpenCode returned an invalid fhone setup response.');
     return data.output;
   };
-  const status = await request('status', undefined, 8500);
+  const status = await request('status', undefined, 8500, signal);
   if (!uuid.test(status.instanceId ?? '')) return;
   if (instanceId && instanceId !== status.instanceId) {
     throw new Error('This OpenCode server belongs to a different fhone instance. Use the address for the server that opened setup.');
   }
   return {
     ...status, openCodeOrigin: origin,
+    status: () => request('status', undefined, 8500),
     check: (input) => request('setup', { ...input, instanceId: status.instanceId }, 60_000)
   };
 }
