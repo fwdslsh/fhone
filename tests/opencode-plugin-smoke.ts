@@ -8,8 +8,9 @@ import pluginPackage from '../packages/opencode-plugin/package.json';
 import { openCodeFixture } from './opencode-fixture';
 
 const binary = process.env.FHONE_TEST_OPENCODE ?? 'opencode';
+const manual = process.env.FHONE_TEST_MANUAL === '1';
 const archive = resolve(process.env.FHONE_TEST_PLUGIN ?? `packages/opencode-plugin/dist/${pluginPackage.name}-${pluginPackage.version}.tgz`);
-const temporary = await mkdtemp(join(tmpdir(), 'fhone-opencode-test-'));
+const temporary = await mkdtemp(join(process.env.FHONE_TEST_TMP ?? tmpdir(), 'fhone-opencode-test-'));
 const config = join(temporary, 'config');
 const state = join(temporary, 'state');
 const workspace = join(temporary, 'workspace');
@@ -24,6 +25,11 @@ const env = {
 let authorization = '';
 const fixture = openCodeFixture('plugin-fixture');
 const testKey = 'fixture-private-voice-key';
+const sample = manual && Bun.which('ffmpeg') ? Bun.spawnSync([
+  'ffmpeg', '-nostdin', '-hide_banner', '-loglevel', 'error',
+  '-f', 'lavfi', '-i', 'flite=text=Hello. This is the fhone setup test.',
+  '-ac', '1', '-ar', '24000', '-f', 's16le', 'pipe:1'
+], { stdout: 'pipe', stderr: 'ignore' }).stdout : undefined;
 const toolResults: string[] = [];
 const setupRequests: string[] = [];
 const speechCalls: string[] = [];
@@ -35,8 +41,11 @@ const setupFixture = Bun.serve({
     if (path === '/audio/speech' || path === '/audio/transcriptions') {
       speechCalls.push(path);
       if (request.headers.get('authorization') !== `Bearer ${testKey}`) return new Response(null, { status: 401 });
-      if (path === '/audio/transcriptions') return Response.json({ text: `Synthetic test. ${testKey}` });
-      return new Response(Int16Array.from({ length: 24_000 }, (_, index) => Math.round(800 * Math.sin(index / 8))));
+      if (path === '/audio/transcriptions') return Response.json({
+        text: manual ? 'Hello from the setup test.' : `Synthetic test. ${testKey}`
+      });
+      return new Response(sample?.length ? Uint8Array.from(sample) :
+        Int16Array.from({ length: 24_000 }, (_, index) => Math.round(800 * Math.sin(index / 8))));
     }
     if (path !== '/chat/completions') return new Response(null, { status: 404 });
     const input = await request.json() as {
@@ -49,6 +58,10 @@ const setupFixture = Bun.serve({
     if (completed) {
       toolResults.push(JSON.stringify(input.messages.at(-1)!.content));
       delta = { content: 'The setup tool has replied.' };
+      finish = 'stop';
+    } else if (manual && !input.messages.some(entry => entry.role === 'user' &&
+        JSON.stringify(entry.content).includes('Set up fhone using its tool.'))) {
+      delta = { content: '<reply>Hello from the clean fhone test.</reply>' };
       finish = 'stop';
     } else {
       const tool = input.tools?.find(entry => entry.function?.name === 'fhone_setup');
@@ -254,7 +267,39 @@ async function finishSetup(upstream: string, instanceId: string, link: string) {
 }
 
 
-try {
+async function manualSetup(link: string) {
+  const executablePath = process.env.FHONE_TEST_ELECTRON;
+  if (!executablePath) throw new Error('The manual test needs the packaged desktop executable.');
+  const app = await _electron.launch({ executablePath, args: [link], env });
+  const quit = () => void app.close().catch(() => {});
+  process.once('SIGINT', quit);
+  process.once('SIGTERM', quit);
+  try {
+    await expect((await app.firstWindow()).getByText('OpenCode connected at', { exact: false })).toBeVisible();
+    console.log(`
+The agent’s link opened the fhone setup window for the disposable OpenCode instance.
+
+  Transcription and speech base URL   ${setupFixture.url.href}
+  Transcription and speech model ID   fixture-model
+  Transcription and speech API key    ${testKey}
+  Default voice ID                    setup-voice
+
+Select Test voice, then Finish. Fhone should open Voice already paired.
+${sample?.length ? 'The preview uses a local synthesized test phrase.' : 'The preview uses a brief tone.'}
+You can also type a message in Transcript or try your microphone. The fixture
+returns canned text so you can verify the flow without connecting a real provider.
+
+Quit fhone from its tray icon or press Ctrl+C here to remove the test instance.
+`);
+    await app.waitForEvent('close', { timeout: 0 });
+  } finally {
+    process.removeListener('SIGINT', quit);
+    process.removeListener('SIGTERM', quit);
+    await app.close().catch(() => {});
+  }
+}
+
+async function main() {
   await Promise.all([mkdir(join(config, 'opencode'), { recursive: true }), mkdir(workspace), mkdir(alternate)]);
   await install(archive);
   let upstream = await launch();
@@ -266,6 +311,10 @@ try {
   const status = await rpc<{ url: string; instanceId: string; setup: string }>(upstream, 'status');
   expect(status.setup).toBe('configure');
   const link = await agentSetup(upstream, status.instanceId);
+  if (manual) {
+    await manualSetup(link);
+    return;
+  }
   await finishSetup(upstream, status.instanceId, link);
   const { output: { code, url, pairUrl } } = await cli<{ output: { code: string; url: string; pairUrl: string } }>([
     'api', 'POST', '/api/rpc/fhone/pair', '--data', '{}'
@@ -354,6 +403,10 @@ try {
   expect(after.instances.some(({ id }) => id === instance.id)).toBe(true);
   expect(after.profiles.find(({ id }) => id === 'default')?.profile.voice.voice).toBe('fixture-voice');
   console.log('Verified the agent setup handoff, protected RPC, private credentials, pairing, WASM audio, and persistence after restart.');
+}
+
+try {
+  await main();
 } catch (error) {
   console.error(log.join('').slice(-7000));
   throw error;

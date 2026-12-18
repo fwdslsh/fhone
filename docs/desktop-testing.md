@@ -1,5 +1,11 @@
 # Test the fhone desktop client
 
+## Try the OpenCode setup handoff on Linux
+
+With the Linux x64 AppImage and plugin archive built, run `./tests/test-local-setup.sh` from a desktop terminal. It opens setup from a real OpenCode tool call using an isolated test profile. Use the fixture values printed in your terminal, then select **Test voice** and **Finish**. Quit fhone or press Ctrl+C to discard the test instance. Add `--check` to run the automated version in a virtual display.
+
+## Test macOS and Windows
+
 Run this checklist on macOS and Windows. Have a hosted fhone gateway, a paired browser or device to issue a code, and a microphone and speakers or headset ready.
 
 1. [ ] **Build and install.** Run `bun install --frozen-lockfile` in the repo, then `npm ci` in `packages/desktop`, then run `npm run dist:mac` on macOS or `npm run dist:win` on Windows. Install from `packages/desktop/dist/` and launch fhone. On macOS, check signing and any Gatekeeper prompt. On Windows, check the installer and any SmartScreen prompt.
