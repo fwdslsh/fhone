@@ -6,7 +6,7 @@ Use **Use local OpenCode** in desktop setup or `./setup.sh opencode --config FIL
 
 ## Install and pair manually
 
-1. Extract `fhone-opencode-plugin-0.0.1.tgz` to a folder you can keep. Add the absolute path to its extracted `package` directory to the `plugins` array in your global `opencode.json(c)`. Preserve the other plugins in that array. On Windows, use forward slashes in the path.
+1. Extract the `fhone-opencode-plugin-<version>.tgz` from [fhone releases](https://github.com/fwdslsh/fhone/releases) to a folder you can keep. Add the absolute path to its extracted `package` directory to the `plugins` array in your global `opencode.json(c)`. Preserve the other plugins in that array. On Windows, use forward slashes in the path.
 2. Restart the OpenCode background service. Run these commands where the plugin is configured.
 
    ```sh

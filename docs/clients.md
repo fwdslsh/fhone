@@ -2,7 +2,7 @@
 
 The desktop app can set up a local gateway or connect to an existing one. For a KDE widget or remote gateway, use [setup and device pairing](setup.md).
 
-## macOS menu bar and Windows system tray
+## Desktop app from source
 
 Build on the target operating system with Bun and Node.js 22.12 or newer.
 
@@ -12,7 +12,7 @@ cd packages/desktop
 npm ci
 ```
 
-On macOS, run `npm run dist:mac` to build a disk image. On Windows, run `npm run dist:win` to build an installer. The installer is written to `packages/desktop/dist/`. Use `npm start` to launch a development copy. Distribution builds need signing credentials and macOS notarization where applicable.
+Run `npm run dist:mac` to build a macOS disk image, `npm run dist:win` for a Windows installer, or `npm run dist:linux` for a Linux AppImage. Downloads go in `packages/desktop/dist/`. Use `npm start` to launch a development copy.
 
 On first launch, choose a hosting option or enter the address of an existing gateway. Use HTTPS for remote gateways. Local gateways can use HTTP.
 
@@ -22,7 +22,7 @@ See the [desktop testing checklist](desktop-testing.md).
 
 ## KDE Plasma widget
 
-Install the Plasma package from the checkout.
+Download the `.plasmoid` from [fhone releases](https://github.com/fwdslsh/fhone/releases). In Plasma’s widget picker, choose **Get New Widgets → Install Widget From Local File** and select it. From a checkout or extracted terminal setup bundle, you can also run:
 
 ```sh
 ./setup.sh widget

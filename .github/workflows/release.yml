@@ -1,0 +1,197 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    uses: ./.github/workflows/verify.yml
+
+  bundle:
+    name: Package plugin, setup CLI, and KDE widget
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.value }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check the release tag
+        id: version
+        shell: bash
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          if [[ ! "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
+            echo "Use a version tag such as v0.0.1-alpha.1."
+            exit 1
+          fi
+          git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main
+          echo "value=$version" >> "$GITHUB_OUTPUT"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.1
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - run: bun install --frozen-lockfile
+      - name: Package downloads
+        env:
+          VERSION: ${{ steps.version.outputs.value }}
+        shell: bash
+        run: |
+          npm --prefix packages/opencode-plugin version "$VERSION" --no-git-tag-version --ignore-scripts --allow-same-version
+          bun run package:opencode
+          mkdir release
+          cp "packages/opencode-plugin/dist/fhone-opencode-plugin-$VERSION.tgz" release/
+          ./scripts/package-setup.sh --source "$PWD/release/fhone-setup-$VERSION.zip"
+          (cd packages/kde/package && zip -q -r "../../../release/fhone-kde-$VERSION.plasmoid" metadata.json contents)
+      - uses: actions/upload-artifact@v7
+        with:
+          name: desktop-plugin
+          path: packages/opencode-plugin/dist/fhone-opencode-plugin/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-bundle
+          path: release/
+          compression-level: 0
+          if-no-files-found: error
+
+  desktop:
+    name: Desktop (${{ matrix.os }} ${{ matrix.arch }})
+    needs: bundle
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: macos, arch: arm64, runner: macos-15, target: mac, suffix: .dmg}
+          - {os: macos, arch: x64, runner: macos-15-intel, target: mac, suffix: .dmg}
+          - {os: windows, arch: x64, runner: windows-2025, target: win, suffix: -setup.exe}
+          - {os: windows, arch: arm64, runner: windows-2025, target: win, suffix: -setup.exe}
+          - {os: linux, arch: x64, runner: ubuntu-24.04, target: linux, asset_arch: x86_64, suffix: .AppImage}
+          - {os: linux, arch: arm64, runner: ubuntu-24.04-arm, target: linux, suffix: .AppImage}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v8
+        with:
+          name: desktop-plugin
+          path: packages/opencode-plugin/dist/fhone-opencode-plugin
+      - name: Build desktop download
+        working-directory: packages/desktop
+        shell: bash
+        env:
+          VERSION: ${{ needs.bundle.outputs.version }}
+          TARGET: ${{ matrix.target }}
+          ARCH: ${{ matrix.arch }}
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
+          npm ci
+          npm test
+          npm version "$VERSION" --no-git-tag-version --ignore-scripts --allow-same-version
+          args=()
+          if [[ "$TARGET" == mac ]]; then
+            args+=(-c.mac.identity=- -c.mac.hardenedRuntime=false)
+          fi
+          npx --no-install electron-builder "--$TARGET" "--$ARCH" --publish never "${args[@]}"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-desktop-${{ matrix.os }}-${{ matrix.arch }}
+          path: packages/desktop/dist/fhone-${{ needs.bundle.outputs.version }}-${{ matrix.os }}-${{ matrix.asset_arch || matrix.arch }}${{ matrix.suffix }}
+          compression-level: 0
+          if-no-files-found: error
+
+  docker:
+    name: Docker (${{ matrix.arch }})
+    needs: bundle
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {arch: amd64, runner: ubuntu-24.04}
+          - {arch: arm64, runner: ubuntu-24.04-arm}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Build, check, and save Docker image
+        shell: bash
+        env:
+          ARCH: ${{ matrix.arch }}
+          VERSION: ${{ needs.bundle.outputs.version }}
+        run: |
+          image="fhone:$VERSION"
+          docker build --tag "$image" --label "org.opencontainers.image.version=$VERSION" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" .
+          test "$(docker inspect --format '{{.Architecture}}' "$image")" = "$ARCH"
+          container=$(docker run -d -p 127.0.0.1::4174 "$image")
+          trap 'docker rm -f "$container" > /dev/null' EXIT
+          address=$(docker port "$container" 4174/tcp)
+          curl --fail --silent --show-error --retry 15 --retry-connrefused --retry-delay 1 "http://$address/readyz"
+          mkdir release
+          docker image save "$image" | gzip -1 > "release/fhone-$VERSION-docker-linux-$ARCH.tar.gz"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-docker-${{ matrix.arch }}
+          path: release/*.tar.gz
+          compression-level: 0
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub release
+    needs: [verify, bundle, desktop, docker]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: release
+      - name: Publish downloads and checksums
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.bundle.outputs.version }}
+        run: |
+          shopt -s nullglob
+          assets=(release/*)
+          test "${#assets[@]}" -eq 11
+          (cd release && sha256sum -- *) > "$RUNNER_TEMP/SHA256SUMS"
+          mv "$RUNNER_TEMP/SHA256SUMS" release/
+          flags=()
+          if [[ "$VERSION" == *-* ]]; then flags+=(--prerelease --latest=false); fi
+          cat > "$RUNNER_TEMP/release-notes.md" <<'NOTES'
+          ### Choose your download
+
+          | Device or setup | Download |
+          | --- | --- |
+          | Mac | `macos-arm64.dmg` for Apple silicon or `macos-x64.dmg` for Intel |
+          | Windows | `windows-x64-setup.exe` for Intel and AMD or `windows-arm64-setup.exe` for Arm |
+          | Linux | `linux-x86_64.AppImage` for Intel and AMD or `linux-arm64.AppImage` for Arm |
+          | KDE Plasma 6 | `fhone-kde-*.plasmoid` |
+          | Terminal setup on any platform | `fhone-setup-*.zip` |
+          | OpenCode plugin for manual installation | `fhone-opencode-plugin-*.tgz` |
+          | Docker image archive | `docker-linux-amd64.tar.gz` for Intel and AMD or `docker-linux-arm64.tar.gz` for Arm |
+
+          The macOS and Windows builds ship without a Developer ID or Authenticode signature. See the [setup guide](https://github.com/fwdslsh/fhone/blob/main/docs/setup.md#downloads) for platform instructions. Use `SHA256SUMS` to verify downloads.
+          NOTES
+          gh release create "$GITHUB_REF_NAME" "${assets[@]}" release/SHA256SUMS \
+            --verify-tag --title "fhone $VERSION" --notes-file "$RUNNER_TEMP/release-notes.md" "${flags[@]}"

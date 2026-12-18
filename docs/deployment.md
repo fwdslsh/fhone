@@ -4,6 +4,18 @@ Run the [setup launcher](https://github.com/fwdslsh/fhone/blob/main/docs/setup.m
 
 To use the browser microphone on another device, serve fhone over a private or access-controlled HTTPS origin. Forward the whole origin, including the WebSocket upgrade at `/ws`, and set `ASSISTANT_ORIGIN` to that HTTPS address. The Docker port defaults to 4174 and can be set with `FHONE_PORT`. The plugin installed by desktop or terminal setup listens locally on port 4175.
 
+## Load a prebuilt image
+
+Download the Docker archive for your Docker host architecture and extract the terminal setup ZIP from the same [GitHub release](https://github.com/fwdslsh/fhone/releases). On Intel or AMD, use the `docker-linux-amd64.tar.gz` archive. On Arm, use `docker-linux-arm64.tar.gz`. For example:
+
+```sh
+docker load -i /path/to/fhone-0.0.1-alpha.1-docker-linux-amd64.tar.gz
+cd /path/to/fhone-setup
+FHONE_IMAGE=fhone:0.0.1-alpha.1 ./setup.sh docker --config /path/to/fhone-setup.json
+```
+
+On Windows Command Prompt, run `set "FHONE_IMAGE=fhone:0.0.1-alpha.1"` before `setup.cmd docker --config FILE`. Use the downloaded release version in the image tag. The setup ZIP can also build the gateway locally if you leave `FHONE_IMAGE` unset.
+
 ## Configure services ahead of time
 
 Save this example as `config.local.yaml` and enter your service URLs and model IDs. Put the referenced credentials in a private `.env.fhone` file. If a service has no authentication, remove its `token` or `password` field.

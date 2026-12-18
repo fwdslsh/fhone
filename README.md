@@ -8,7 +8,7 @@
 
 ## Try it
 
-1. Install the macOS or Windows app from [fhone releases](https://github.com/fwdslsh/fhone/releases), or run the [terminal setup](docs/setup.md#terminal).
+1. Install the macOS, Windows, or Linux app from [fhone releases](https://github.com/fwdslsh/fhone/releases), or run the [terminal setup](docs/setup.md#terminal).
 2. Connect to an existing fhone gateway, host it with Docker, or install the plugin on a local OpenCode 2 server.
 3. Pair this device. Use **Settings → Devices** to pair your phone next.
 

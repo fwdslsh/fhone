@@ -11,7 +11,8 @@
     "test": "node --test settings.test.mjs",
     "build:plugin": "bun --cwd ../.. run package:opencode",
     "dist:mac": "npm run build:plugin && electron-builder --mac",
-    "dist:win": "npm run build:plugin && electron-builder --win"
+    "dist:win": "npm run build:plugin && electron-builder --win",
+    "dist:linux": "npm run build:plugin && electron-builder --linux"
   },
   "devDependencies": {
     "electron": "45.7.0",
@@ -50,6 +51,7 @@
       "assets/"
     ],
     "mac": {
+      "artifactName": "fhone-${version}-macos-${arch}.${ext}",
       "category": "public.app-category.productivity",
       "icon": "../web/public/icon-512.png",
       "target": ["dmg"],
@@ -62,10 +64,14 @@
       }
     },
     "win": {
+      "artifactName": "fhone-${version}-windows-${arch}-setup.${ext}",
       "icon": "../web/public/icon-512.png",
       "target": ["nsis"]
     },
     "linux": {
+      "artifactName": "fhone-${version}-linux-${arch}.${ext}",
+      "icon": "../web/public/icon-512.png",
+      "target": ["AppImage"],
       "extraResources": [{ "from": "../kde/package", "to": "kde-widget" }]
     },
     "nsis": {

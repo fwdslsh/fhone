@@ -1,8 +1,24 @@
 # Set up fhone
 
+## Downloads
+
+Choose an asset from [fhone releases](https://github.com/fwdslsh/fhone/releases).
+
+| Platform or use | Asset |
+| --- | --- |
+| macOS on Apple silicon / Intel | `fhone-<version>-macos-arm64.dmg` / `fhone-<version>-macos-x64.dmg` |
+| Windows on Intel or AMD / Arm | `fhone-<version>-windows-x64-setup.exe` / `fhone-<version>-windows-arm64-setup.exe` |
+| Linux on Intel or AMD / Arm | `fhone-<version>-linux-x86_64.AppImage` / `fhone-<version>-linux-arm64.AppImage` |
+| KDE Plasma 6 | `fhone-kde-<version>.plasmoid` |
+| Terminal setup | `fhone-setup-<version>.zip` |
+| Manual OpenCode plugin installation | `fhone-opencode-plugin-<version>.tgz` |
+| Prebuilt Docker image | [Docker image archives](deployment.md#load-a-prebuilt-image) |
+
+Each release includes a `SHA256SUMS` file. The macOS and Windows builds may prompt for confirmation because they ship without a Developer ID or Authenticode signature.
+
 ## Desktop app
 
-1. Install the macOS or Windows app from [fhone releases](https://github.com/fwdslsh/fhone/releases). For a source build, see [desktop clients](clients.md).
+1. Download your platform’s desktop app. On macOS, open the DMG and drag fhone to Applications. On Windows, run the installer. On Linux, make the AppImage executable and open it. For a source build, see [desktop clients](clients.md).
 2. Open fhone and choose a gateway.
 
    | Choice | What you need |
@@ -42,7 +58,7 @@ For Docker, use `"auth": "none"` for a private unauthenticated server or `"auth"
 ./setup.sh docker --config /path/to/fhone-setup.json
 ```
 
-For OpenCode, first unpack the plugin release or build it using `bun install --frozen-lockfile` and `bun run package:opencode`. Pass `--plugin /path/to/unpacked/package` if the built plugin lives outside the checkout or setup bundle. On Windows, make the native `opencode.exe` available on PATH.
+The terminal setup ZIP includes the OpenCode plugin. From a checkout, run `bun install --frozen-lockfile` and `bun run package:opencode` first, or unpack the plugin release and pass `--plugin /path/to/unpacked/package`. On Windows, make the native `opencode.exe` available on PATH.
 
 ```sh
 ./setup.sh opencode --config /path/to/fhone-setup.json
