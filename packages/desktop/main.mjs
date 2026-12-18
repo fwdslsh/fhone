@@ -10,7 +10,7 @@ const setupFile = fileURLToPath(new URL('./setup.html', import.meta.url));
 const setupPageUrl = pathToFileURL(setupFile).href;
 const assets = fileURLToPath(new URL('./assets/', import.meta.url));
 const source = app.isPackaged ? process.resourcesPath : fileURLToPath(new URL('../../', import.meta.url));
-const { installWidget, provision } = await import(pathToFileURL(join(source, app.isPackaged
+const { checkRequirements, checkServices, installWidget, provision } = await import(pathToFileURL(join(source, app.isPackaged
   ? 'setup/provision.mjs' : 'packages/setup/provision.mjs')).href);
 const services = {
   root: app.isPackaged ? join(source, 'gateway-source') : source,
@@ -277,6 +277,25 @@ function start() {
   ipcMain.handle('gateway:read', (event) => {
     ensureSetupSender(event);
     return { origin: settings.origin, issue: setupIssue || settings.issue, kde: process.platform === 'linux' };
+  });
+  ipcMain.handle('gateway:requirements', (event, mode) => {
+    ensureSetupSender(event);
+    return checkRequirements(mode, services);
+  });
+  ipcMain.handle('gateway:check', async (event, { mode, action, input }) => {
+    ensureSetupSender(event);
+    if (setupBusy) return { issue: 'Setup is already running.' };
+    const window = setup;
+    setupBusy = true;
+    try {
+      return await checkServices(mode, services, action, input, message => {
+        if (!window.isDestroyed()) window.webContents.send('gateway:progress', message);
+      });
+    } catch (error) {
+      return { issue: error.message };
+    } finally {
+      setupBusy = false;
+    }
   });
   ipcMain.handle('gateway:save', async (event, choice) => {
     ensureSetupSender(event);

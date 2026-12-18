@@ -1,15 +1,23 @@
 const item = id => document.getElementById(id);
 const form = document.querySelector('form');
+const catalogButtons = Array.from(document.querySelectorAll('[data-catalog]'));
+const helpButtons = Array.from(document.querySelectorAll('[data-help]'));
+let busy = false;
+let checking = false;
+let ready = false;
+let tested = false;
+let previewUrl;
+let requirementRequest = 0;
 
 function message(id, text) {
   item(id).textContent = text;
   item(id).hidden = !text;
 }
 
-function active(id, enabled) {
+function active(id, visible, disabled = !visible) {
   const element = item(id);
-  element.hidden = !enabled;
-  if (element instanceof HTMLFieldSetElement) element.disabled = !enabled;
+  element.hidden = !visible;
+  if (element instanceof HTMLFieldSetElement) element.disabled = disabled;
 }
 
 function currentMode() {
@@ -18,19 +26,65 @@ function currentMode() {
 
 function updateFields() {
   const mode = currentMode();
+  const ownGateway = mode !== 'connect';
+  const showForm = ownGateway && ready;
   const auth = item('auth').value;
-  active('connect', mode === 'connect');
-  active('docker', mode === 'docker');
-  active('opencode', mode === 'opencode');
+  active('requirements', ownGateway);
+  active('connect', !ownGateway, busy || ownGateway);
+  active('docker', showForm && mode === 'docker', busy || !showForm || mode !== 'docker');
+  active('opencode', showForm && mode === 'opencode');
   active('basic', mode === 'docker' && auth === 'basic');
   active('bearer', mode === 'docker' && auth === 'bearer');
-  active('speech', mode !== 'connect');
-  for (const section of item('speech').querySelectorAll('fieldset')) section.disabled = mode === 'connect';
-  item('submit').textContent = mode === 'connect' ? 'Connect' : 'Set up and connect';
+  active('speech', showForm);
+  for (const section of item('speech').querySelectorAll('fieldset')) section.disabled = !showForm || busy;
+  for (const button of helpButtons) button.hidden = checking || ready || button.dataset.help !== mode;
+  item('retry').disabled = checking || busy;
+  item('modes').disabled = busy;
+  item('widget').disabled = busy;
+  item('test').hidden = !showForm;
+  item('test').disabled = busy;
+  item('submit').textContent = ownGateway ? 'Set up and connect' : 'Connect';
+  item('submit').disabled = busy || (ownGateway && (!ready || !tested));
+}
+
+function resetTest() {
+  tested = false;
+  active('test-result', false);
+  const player = item('preview');
+  player.removeAttribute('src');
+  player.load();
+  player.hidden = true;
+  if (previewUrl) URL.revokeObjectURL(previewUrl);
+  previewUrl = undefined;
+}
+
+async function requirements() {
+  const request = ++requirementRequest;
+  const mode = currentMode();
+  checking = mode !== 'connect';
+  ready = false;
+  resetTest();
+  updateFields();
+  if (mode === 'connect') return;
+  message('requirement-status', 'Checking this computer…');
+  try {
+    const result = await window.gatewaySetup.requirements(mode);
+    if (request !== requirementRequest) return;
+    ready = result.ok;
+    message('requirement-status', result.message);
+  } catch {
+    if (request === requirementRequest) message('requirement-status', 'Could not check this computer. Try again.');
+  } finally {
+    if (request === requirementRequest) {
+      checking = false;
+      updateFields();
+    }
+  }
 }
 
 async function run(action, start, success = '') {
-  item('submit').disabled = item('widget').disabled = item('modes').disabled = true;
+  busy = true;
+  updateFields();
   message('error', '');
   message('status', start);
   try {
@@ -38,18 +92,53 @@ async function run(action, start, success = '') {
     message('error', issue);
     message('status', issue ? '' : success);
   } catch {
-    message('error', 'Setup could not complete. Close and reopen fhone, then try again.');
+    message('error', 'Setup could not complete. Try again.');
     message('status', '');
   } finally {
-    item('submit').disabled = item('widget').disabled = item('modes').disabled = false;
+    busy = false;
+    updateFields();
   }
 }
 
 function endpoint(prefix) {
   return {
-    url: item(`${prefix}-url`).value, model: item(`${prefix}-model`).value,
+    url: item(`${prefix}-url`).value,
+    model: item(`${prefix}-model`).value,
     token: item(`${prefix}-token`).value
   };
+}
+
+function draft(mode) {
+  return {
+    opencode: mode === 'docker' ? {
+      url: item('opencode-url').value, auth: item('auth').value, username: item('username').value,
+      password: item('password').value, token: item('opencode-token').value
+    } : undefined,
+    stt: endpoint('stt'), tts: endpoint('tts'), voice: item('voice').value
+  };
+}
+
+function showTest(result) {
+  const checks = [
+    result.openCodeIssue ?? 'OpenCode connection verified.',
+    result.speechIssue ?? 'Speech preview generated.',
+    result.transcriptionIssue ?? (result.transcript ? `Transcription heard “${result.transcript}”` : 'Transcription will run once speech can generate a sample.')
+  ];
+  item('test-details').replaceChildren(...checks.map(text => {
+    const entry = document.createElement('li');
+    entry.textContent = text;
+    return entry;
+  }));
+  if (result.audio) {
+    const bytes = Uint8Array.from(atob(result.audio), byte => byte.charCodeAt(0));
+    previewUrl = URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }));
+    const player = item('preview');
+    player.src = previewUrl;
+    player.hidden = false;
+    void player.play().catch(() => {});
+  }
+  active('test-result', true);
+  tested = Boolean(result.audio && result.transcript && !result.openCodeIssue && !result.speechIssue && !result.transcriptionIssue);
 }
 
 window.gatewaySetup.onProgress(text => message('status', text));
@@ -57,31 +146,74 @@ window.gatewaySetup.read().then(({ origin, issue, kde }) => {
   item('origin').value = origin;
   item('widget').hidden = !kde;
   message('error', issue);
-  item('submit').disabled = false;
+  updateFields();
 }).catch(() => message('error', 'Gateway settings are unavailable. Close and reopen this window.'));
 
-item('modes').addEventListener('change', () => { updateFields(); message('error', ''); message('status', ''); });
-item('auth').addEventListener('change', updateFields);
-for (const button of document.querySelectorAll('[data-help]')) {
+item('retry').addEventListener('click', () => void requirements());
+item('modes').addEventListener('change', () => {
+  message('error', '');
+  message('status', '');
+  message('catalog-status', '');
+  for (const target of ['stt', 'tts', 'voices']) item(`${target}-choices`).replaceChildren();
+  void requirements();
+});
+
+form.addEventListener('input', event => {
+  if (event.target.name === 'mode' || currentMode() === 'connect') return;
+  const id = event.target.id;
+  if (['stt-url', 'stt-token'].includes(id)) item('stt-choices').replaceChildren();
+  if (['tts-url', 'tts-token'].includes(id)) item('tts-choices').replaceChildren();
+  if (['tts-url', 'tts-token', 'tts-model'].includes(id)) item('voices-choices').replaceChildren();
+  if (id.endsWith('-url') || id.endsWith('-token')) message('catalog-status', '');
+  resetTest();
+  updateFields();
+});
+
+for (const button of helpButtons) {
   button.addEventListener('click', () => {
     window.gatewaySetup.installHelp(button.dataset.help).catch(() => message('error', 'Could not open the instructions.'));
   });
 }
+for (const button of catalogButtons) {
+  button.addEventListener('click', () => {
+    const target = button.dataset.catalog;
+    const mode = currentMode();
+    const prefix = target === 'stt' ? 'stt' : 'tts';
+    if (!item(`${prefix}-url`).reportValidity()) return;
+    const field = item(target === 'voices' ? 'voice' : `${prefix}-model`);
+    void run(async () => {
+      const { choices, issue } = await window.gatewaySetup.check({
+        mode, action: 'catalog', input: { target, endpoint: endpoint(prefix) }
+      });
+      if (issue) return issue;
+      item(`${target}-choices`).replaceChildren(...choices.map(value => new Option(value, value)));
+      message('catalog-status', choices.length
+        ? 'Choose a suggestion in the field or enter your own ID.'
+        : 'This service did not list any choices. Enter the ID from your provider.');
+    }, 'Looking for provider choices…').then(() => field.focus());
+  });
+}
+
 item('widget').addEventListener('click', () => {
   void run(window.gatewaySetup.installWidget, 'Installing the Plasma widget…', 'Add fhone from Plasma’s widget picker and enter your gateway address.');
+});
+item('test').addEventListener('click', () => {
+  if (!ready || !form.reportValidity()) return;
+  const mode = currentMode();
+  resetTest();
+  void run(async () => {
+    const result = await window.gatewaySetup.check({ mode, action: 'preview', input: draft(mode) });
+    if (result.issue) return result.issue;
+    showTest(result);
+  }, 'Checking OpenCode and both speech services…');
 });
 
 form.addEventListener('submit', event => {
   event.preventDefault();
   const mode = currentMode();
+  if (mode !== 'connect' && (!ready || !tested)) return;
   const choice = mode === 'connect'
     ? { mode, origin: item('origin').value, code: item('code').value }
-    : { mode, config: {
-      opencode: mode === 'docker' ? {
-        url: item('opencode-url').value, auth: item('auth').value, username: item('username').value,
-        password: item('password').value, token: item('opencode-token').value
-      } : undefined,
-      stt: endpoint('stt'), tts: endpoint('tts'), voice: item('voice').value
-    } };
+    : { mode, config: draft(mode) };
   void run(() => window.gatewaySetup.save(choice), mode === 'connect' ? 'Connecting…' : 'Preparing the gateway…');
 });

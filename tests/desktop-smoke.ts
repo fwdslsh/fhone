@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { _electron, expect, type ElectronApplication } from '@playwright/test';
@@ -8,11 +8,53 @@ import { Store } from '../packages/gateway/src/store';
 import { openCodeFixture } from './opencode-fixture';
 
 const temporary = await mkdtemp(join(tmpdir(), 'fhone-desktop-test-'));
+const commandPath = join(temporary, 'bin');
+const dockerReady = join(temporary, 'docker-ready');
+await mkdir(commandPath);
+await writeFile(join(commandPath, 'docker'), `#!/bin/sh
+case "$1" in
+  --version|compose) exit 0 ;;
+  info)
+    if test -f "$FHONE_TEST_DOCKER_READY"; then echo linux; exit 0; fi
+    echo "permission denied" >&2
+    exit 1 ;;
+esac
+exit 1
+`, { mode: 0o755 });
+await writeFile(join(commandPath, 'opencode'), `#!/bin/sh
+case "$*" in
+  --version) echo 'opencode v2.2.6' ;;
+  'service status') echo stopped ;;
+  'service start') exit 0 ;;
+  'api GET /api/info') echo '{"version":"2.2.6"}' ;;
+  *) exit 1 ;;
+esac
+`, { mode: 0o755 });
 const data = join(temporary, 'fhone');
 const executablePath = process.env.FHONE_TEST_ELECTRON ?? resolve('packages/desktop/node_modules/electron/dist/electron');
 const appArgs = [resolve('packages/desktop')];
 const fixture = openCodeFixture('desktop-fixture');
-const transcription = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => Response.json({ text: '' }) });
+const transcription = Bun.serve({
+  hostname: '127.0.0.1', port: 0,
+  async fetch(request) {
+    const path = new URL(request.url).pathname;
+    if (path === '/setup/models') return Response.json({ data: [{ id: 'whisper-1' }] });
+    if (path === '/setup/audio/voices') return Response.json({ voices: [{ voice_id: 'isabella' }] });
+    if (path === '/setup/audio/speech') {
+      const body = await request.json();
+      expect(body).toMatchObject({ model: 'tts-1', voice: 'isabella', response_format: 'pcm' });
+      return new Response(Int16Array.from({ length: 24_000 }, (_, index) => Math.round(2500 * Math.sin(index / 10))));
+    }
+    if (path === '/setup/audio/transcriptions') {
+      if (request.headers.get('authorization') !== 'Bearer fixture-key') return new Response(null, { status: 401 });
+      const input = await request.formData();
+      const wave = new DataView(await (input.get('file') as File).arrayBuffer());
+      expect(wave.getUint32(24, true)).toBe(16_000);
+      return Response.json({ text: 'Hello from the fixture.' });
+    }
+    return Response.json({ text: '' });
+  }
+});
 const config = standaloneConfig();
 config.voice = { default: 'voice', providers: { voice: {
   type: 'modular', stt: { url: transcription.url.href, model: 'test' },
@@ -33,7 +75,7 @@ async function launch() {
   const result = await _electron.launch({
     executablePath,
     args: [...appArgs, '--use-fake-device-for-media-stream'],
-    env: { ...process.env, XDG_CONFIG_HOME: temporary }
+    env: { ...process.env, XDG_CONFIG_HOME: temporary, PATH: `${commandPath}:${process.env.PATH}`, FHONE_TEST_DOCKER_READY: dockerReady }
   });
   instance = result;
   expect(await result.evaluate(({ app }) => app.getPath('userData'))).toBe(data);
@@ -44,11 +86,40 @@ try {
   let app = await launch();
   const setup = await app.firstWindow();
   await setup.getByRole('radio', { name: 'Set up Docker' }).check();
+  await expect(setup.getByText('Docker denied access.', { exact: false })).toBeVisible();
+  await expect(setup.getByLabel('OpenCode URL')).toBeHidden();
+  await writeFile(dockerReady, '');
+  await setup.getByRole('button', { name: 'Check again' }).click();
   await expect(setup.getByLabel('OpenCode URL')).toBeVisible();
+  await setup.getByLabel('OpenCode URL').fill('https://example.com');
   await expect(setup.getByLabel('Transcription base URL')).toBeVisible();
   await setup.getByRole('radio', { name: 'Use local OpenCode' }).check();
   await expect(setup.getByLabel('OpenCode URL')).toBeHidden();
-  await expect(setup.getByRole('button', { name: 'OpenCode install instructions' })).toBeVisible();
+  await expect(setup.getByText('OpenCode 2 is installed.', { exact: false })).toBeVisible();
+  const endpoint = new URL('/setup', transcription.url).href;
+  await setup.getByLabel('Transcription base URL').fill(endpoint);
+  await setup.getByRole('button', { name: 'Find transcription models' }).click();
+  await expect(setup.locator('#stt-choices option')).toHaveAttribute('value', 'whisper-1');
+  await setup.getByLabel('Transcription model ID').fill('whisper-1');
+  await setup.getByLabel('Speech base URL', { exact: true }).fill(endpoint);
+  await setup.getByLabel('Speech model ID').fill('tts-1');
+  await setup.getByRole('button', { name: 'Find voices' }).click();
+  await expect(setup.locator('#voices-choices option')).toHaveAttribute('value', 'isabella');
+  await setup.getByLabel('Default voice ID').fill('isabella');
+  const preview = setup.getByRole('button', { name: 'Test and preview' });
+  await preview.click();
+  await expect(setup.getByText('Transcription rejected the credentials (HTTP 401).')).toBeVisible();
+  await expect(setup.locator('audio')).toHaveAttribute('src', /^blob:/);
+  const submit = setup.getByRole('button', { name: 'Set up and connect' });
+  await expect(submit).toBeDisabled();
+  await setup.getByLabel('Transcription API key').fill('fixture-key');
+  await preview.click();
+  await expect(setup.getByText('Transcription heard “Hello from the fixture.”')).toBeVisible();
+  await expect.poll(() => setup.locator('audio').evaluate((audio: HTMLAudioElement) => audio.duration)).toBe(1);
+  await expect(submit).toBeEnabled();
+  await setup.getByRole('radio', { name: 'Set up Docker' }).check();
+  await expect(setup.getByLabel('OpenCode URL')).toHaveValue('https://example.com');
+  await expect(submit).toBeDisabled();
   await setup.getByRole('radio', { name: 'Connect existing' }).check();
   const address = setup.getByLabel('Gateway address');
   const connect = setup.getByRole('button', { name: 'Connect', exact: true });

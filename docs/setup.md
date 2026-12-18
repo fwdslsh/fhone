@@ -27,8 +27,12 @@ Each release includes a `SHA256SUMS` file. The macOS and Windows builds may prom
    | Set up Docker | Docker running with Compose, an OpenCode 2 server the container can reach, and your speech services. |
    | Use local OpenCode | OpenCode 2 installed on this computer and your speech services. Setup installs the plugin and restarts the local OpenCode background service. |
 
-3. For a new gateway, enter the transcription and speech service URLs, model IDs, and voice ID. Include the API prefix, such as `/v1`. Select **Set up and connect**.
-4. Select **Pair device** in fhone. Setup carries the one-time code into this screen.
+3. For a new gateway, follow the host check first. Install or start the required service if prompted, then select **Check again**.
+4. Enter the transcription and speech service addresses, including any API prefix such as `/v1`. Use **Find models** and **Find voices** to load provider suggestions, or enter the IDs directly.
+5. Select **Test and preview**. Fhone checks OpenCode, generates a short sample, and sends that sample to transcription. Listen to the preview and confirm that each service passed. You can correct a field and test again with the rest of your entries intact.
+6. Select **Set up and connect**, then **Pair device**. Setup carries the one-time code into the pairing screen.
+
+Docker runs discovery and testing in a temporary container using the gateway image and network. Local OpenCode setup checks its background service and runs speech testing on the same computer before installing the plugin.
 
 The macOS menu-bar and Windows tray clients are part of the app. KDE users can install the widget with the CLI below or from desktop setup when running it on Plasma.
 

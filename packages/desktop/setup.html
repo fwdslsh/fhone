@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; form-action 'none'; base-uri 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; media-src blob:; form-action 'none'; base-uri 'none'">
   <title>Set up fhone</title>
   <link rel="stylesheet" href="setup.css">
   <script src="setup.js" defer></script>
@@ -28,9 +28,15 @@
         <input id="code" type="text" maxlength="10" autocomplete="one-time-code" spellcheck="false">
         <p>Get a code from Settings → Devices on a paired device or from the host’s setup command.</p>
       </fieldset>
+      <section id="requirements" aria-label="Host requirements" hidden>
+        <p id="requirement-status" role="status"></p>
+        <button id="retry" class="secondary" type="button">Check again</button>
+        <button class="help" type="button" data-help="docker" hidden>Docker install instructions</button>
+        <button class="help" type="button" data-help="opencode" hidden>OpenCode install instructions</button>
+      </section>
       <fieldset id="docker" disabled hidden>
         <legend>OpenCode server</legend>
-        <p>Start Docker with Compose first. Use an OpenCode address the container can reach. <button class="help" type="button" data-help="docker">Docker install instructions</button></p>
+        <p>Use an OpenCode address the container can reach.</p>
         <label for="opencode-url">OpenCode URL</label>
         <input id="opencode-url" type="url" placeholder="https://opencode.example.com" spellcheck="false" required>
         <label for="auth">Authentication</label>
@@ -50,14 +56,18 @@
           <input id="opencode-token" type="password" autocomplete="off" required>
         </fieldset>
       </fieldset>
-      <p id="opencode" hidden>Install OpenCode 2 first. fhone will install its plugin and restart the local OpenCode background service. <button class="help" type="button" data-help="opencode">OpenCode install instructions</button></p>
+      <p id="opencode" hidden>Fhone will install its plugin and restart the local OpenCode background service when you connect.</p>
       <div id="speech" hidden>
         <fieldset disabled>
           <legend>Speech to text</legend>
           <label for="stt-url">Transcription base URL</label>
           <input id="stt-url" type="url" placeholder="https://speech.example.com/v1" spellcheck="false" required>
           <label for="stt-model">Transcription model ID</label>
-          <input id="stt-model" placeholder="whisper-1" required>
+          <div class="choice">
+            <input id="stt-model" list="stt-choices" placeholder="whisper-1" required>
+            <button class="secondary" data-catalog="stt" type="button" aria-label="Find transcription models">Find models</button>
+          </div>
+          <datalist id="stt-choices"></datalist>
           <label for="stt-token">Transcription API key <span>optional</span></label>
           <input id="stt-token" type="password" autocomplete="off">
         </fieldset>
@@ -66,17 +76,31 @@
           <label for="tts-url">Speech base URL</label>
           <input id="tts-url" type="url" placeholder="https://speech.example.com/v1" spellcheck="false" required>
           <label for="tts-model">Speech model ID</label>
-          <input id="tts-model" placeholder="tts-1" required>
+          <div class="choice">
+            <input id="tts-model" list="tts-choices" placeholder="tts-1" required>
+            <button class="secondary" data-catalog="tts" type="button" aria-label="Find speech models">Find models</button>
+          </div>
+          <datalist id="tts-choices"></datalist>
           <label for="tts-token">Speech API key <span>optional</span></label>
           <input id="tts-token" type="password" autocomplete="off">
           <label for="voice">Default voice ID</label>
-          <input id="voice" placeholder="alloy" required>
+          <div class="choice">
+            <input id="voice" list="voices-choices" placeholder="alloy" required>
+            <button class="secondary" data-catalog="voices" type="button">Find voices</button>
+          </div>
+          <datalist id="voices-choices"></datalist>
         </fieldset>
       </div>
+      <p id="catalog-status" role="status" hidden></p>
+      <section id="test-result" aria-label="Connection test results" hidden>
+        <ul id="test-details" aria-live="polite"></ul>
+        <audio id="preview" controls aria-label="Voice preview" hidden></audio>
+      </section>
       <p id="error" role="alert" hidden></p>
       <p id="status" role="status" hidden></p>
       <footer>
-        <button id="widget" type="button" hidden>Install KDE widget</button>
+        <button id="widget" class="secondary" type="button" hidden>Install KDE widget</button>
+        <button id="test" class="secondary" type="button" hidden>Test and preview</button>
         <button id="submit" type="submit" disabled>Connect</button>
       </footer>
     </form>

@@ -27,19 +27,3 @@ export async function openVad() {
     return Number(result.output.data[0]);
   };
 }
-
-export function waveFile(samples: Int16Array, rate: number) {
-  const buffer = new ArrayBuffer(44 + samples.byteLength);
-  const view = new DataView(buffer);
-  const string = (offset: number, value: string) => [...value].forEach((char, index) => {
-    view.setUint8(offset + index, char.charCodeAt(0));
-  });
-  string(0, 'RIFF'); view.setUint32(4, buffer.byteLength - 8, true);
-  string(8, 'WAVE'); string(12, 'fmt '); view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true); view.setUint16(22, 1, true);
-  view.setUint32(24, rate, true); view.setUint32(28, rate * 2, true);
-  view.setUint16(32, 2, true); view.setUint16(34, 16, true);
-  string(36, 'data'); view.setUint32(40, samples.byteLength, true);
-  samples.forEach((sample, index) => view.setInt16(44 + index * 2, sample, true));
-  return buffer;
-}

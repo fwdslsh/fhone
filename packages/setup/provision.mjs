@@ -4,8 +4,10 @@ import { access, cp, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'nod
 import { homedir } from 'node:os';
 import { delimiter, isAbsolute, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { pathToFileURL } from 'node:url';
 
 const gatewayCommand = ['bun', 'packages/gateway/src/main.ts'];
+const checkCommand = ['bun', 'packages/gateway/src/setup-check.mjs'];
 const pairPattern = /^[0-9a-f]{10}$/i;
 
 function toolEnvironment() {
@@ -16,14 +18,17 @@ function toolEnvironment() {
   return { ...process.env, PATH: [process.env.PATH, ...paths].filter(Boolean).join(delimiter) };
 }
 
-function run(file, args, { cwd, env = toolEnvironment(), input, timeout = 30_000, progress } = {}) {
+function run(file, args, { cwd, env = toolEnvironment(), input, timeout = 30_000, progress, diagnose, outputLimit = 65_536 } = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(file, args, { cwd, env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
     let out = '';
+    let stderr = '';
     child.stdout.setEncoding('utf8').on('data', chunk => {
-      out = (out + chunk).slice(-65_536);
+      out = (out + chunk).slice(-outputLimit);
     });
-    child.stderr.resume();
+    child.stderr.setEncoding('utf8').on('data', chunk => {
+      if (diagnose) stderr = (stderr + chunk).slice(-4096);
+    });
     child.stdin.on('error', () => {});
     child.stdin.end(input);
     const timer = setTimeout(() => {
@@ -32,12 +37,12 @@ function run(file, args, { cwd, env = toolEnvironment(), input, timeout = 30_000
     }, timeout);
     child.once('error', error => {
       clearTimeout(timer);
-      reject(error.code === 'ENOENT' ? new Error(`${file} was not found. Install it and reopen fhone.`) : error);
+      reject(error.code === 'ENOENT' ? Object.assign(new Error(`${file} was not found. Install it and reopen fhone.`), { code: error.code }) : error);
     });
     child.once('close', code => {
       clearTimeout(timer);
       if (code === 0) resolve(out.trim());
-      else reject(new Error(progress ?? `${file} could not complete the requested operation.`));
+      else reject(new Error(diagnose?.(stderr) ?? progress ?? `${file} could not complete the requested operation.`));
     });
   });
 }
@@ -58,43 +63,93 @@ function endpointUrl(value, name) {
   throw new Error(`Enter an HTTP or HTTPS address for ${name} without credentials, a query, or a fragment.`);
 }
 
-function voiceEndpoint(input, name) {
+function voiceEndpoint(input, name, optionalModel = false) {
   return {
     url: endpointUrl(input?.url, name),
-    model: field(input?.model, `the ${name} model ID`).trim(),
+    model: field(input?.model, `the ${name} model ID`, optionalModel)?.trim(),
     token: field(input?.token, `the ${name} API key`, true)
   };
 }
 
-function configuration(mode, input) {
-  const route = {};
-  const agents = {};
-  if (mode === 'docker') {
-    const server = input?.opencode;
-    const entry = { type: 'opencode', url: endpointUrl(server?.url, 'OpenCode') };
-    switch (server?.auth ?? 'none') {
-      case 'none': break;
-      case 'basic':
-        entry.username = field(server.username, 'the OpenCode username').trim();
-        entry.password = field(server.password, 'the OpenCode password');
-        break;
-      case 'bearer':
-        entry.token = field(server.token, 'the OpenCode API key');
-        break;
-      default: throw new Error('Choose an OpenCode authentication method.');
-    }
-    agents.opencode = entry;
-    route.adapter = 'opencode';
+function openCodeConnection(server) {
+  const entry = { type: 'opencode', url: endpointUrl(server?.url, 'OpenCode') };
+  switch (server?.auth ?? 'none') {
+    case 'none': return entry;
+    case 'basic': return {
+      ...entry, username: field(server.username, 'the OpenCode username').trim(),
+      password: field(server.password, 'the OpenCode password')
+    };
+    case 'bearer': return { ...entry, token: field(server.token, 'the OpenCode API key') };
+    default: throw new Error('Choose an OpenCode authentication method.');
   }
+}
+
+function voiceSettings(input) {
+  return {
+    stt: voiceEndpoint(input?.stt, 'transcription'),
+    tts: voiceEndpoint(input?.tts, 'speech'),
+    voice: field(input?.voice, 'the default voice ID').trim()
+  };
+}
+
+function configuration(mode, input) {
+  const opencode = mode === 'docker' ? openCodeConnection(input?.opencode) : undefined;
+  const { stt, tts, voice } = voiceSettings(input);
   return JSON.stringify({
-    agents, projects: { default: route },
-    voice: { default: 'speech', providers: { speech: {
-      type: 'modular',
-      stt: voiceEndpoint(input?.stt, 'transcription'),
-      tts: voiceEndpoint(input?.tts, 'speech'),
-      voices: [field(input?.voice, 'the default voice ID').trim()]
-    } } }
+    agents: opencode ? { opencode } : {},
+    projects: { default: opencode ? { adapter: 'opencode' } : {} },
+    voice: { default: 'speech', providers: { speech: { type: 'modular', stt, tts, voices: [voice] } } }
   });
+}
+
+function openCodeCommand(options) {
+  return (args, overrides) => run(options.openCodeBinary || 'opencode', args, { cwd: homedir(), ...overrides });
+}
+
+const permissionIssue = /permission denied|access (?:is )?denied|requires? elevation|eacces/i;
+
+export async function checkRequirements(mode, options) {
+  if (mode === 'docker') {
+    try {
+      await run('docker', ['--version'], { timeout: 5000 });
+    } catch (error) {
+      return {
+        ok: false, message: error.code === 'ENOENT' ? 'Install Docker with Docker Compose, then run the check again.' : error.message
+      };
+    }
+    try {
+      await run('docker', ['compose', 'version'], { timeout: 5000, progress: 'Install the Docker Compose plugin, then run the check again.' });
+      const engine = await run('docker', ['info', '--format', '{{.OSType}}'], {
+        timeout: 6000,
+        diagnose: stderr => permissionIssue.test(stderr)
+          ? 'Docker denied access. Give this account access to the Docker engine, then run the check again.'
+          : 'Start your Docker engine, then run the check again.'
+      });
+      if (engine !== 'linux') return { ok: false, message: 'Switch Docker to Linux containers, then run the check again.' };
+      return { ok: true, message: 'Docker and Compose are ready.' };
+    } catch (error) {
+      return { ok: false, message: error.message };
+    }
+  }
+  if (mode === 'opencode') {
+    const command = openCodeCommand(options);
+    try {
+      const version = await command(['--version'], { timeout: 5000 });
+      if (!/^opencode v2\./m.test(version)) return { ok: false, message: 'Install OpenCode 2, then run the check again.' };
+      const status = await command(['service', 'status'], {
+        timeout: 5000,
+        diagnose: stderr => permissionIssue.test(stderr)
+          ? 'OpenCode denied access. Check that this account can access its config and state directories.'
+          : 'OpenCode could not check its background service. Try running opencode service status.'
+      });
+      return { ok: true, message: status === 'stopped'
+        ? 'OpenCode 2 is installed. The connection test will start its background service.'
+        : 'The OpenCode 2 background service is ready.' };
+    } catch (error) {
+      return { ok: false, message: error.code === 'ENOENT' ? 'Install OpenCode 2 and make its command available to fhone.' : error.message };
+    }
+  }
+  throw new Error('Choose Docker or OpenCode.');
 }
 
 function pairing(input) {
@@ -114,7 +169,7 @@ async function ready(url) {
   }
 }
 
-async function docker(options, input, status) {
+async function dockerCompose(options) {
   const { root } = options;
   const env = { ...toolEnvironment() };
   if (!env.FHONE_IMAGE) {
@@ -124,7 +179,53 @@ async function docker(options, input, status) {
     if (bundled) env.FHONE_IMAGE = bundled.trim();
   }
   const composeArgs = options.project ? ['-p', options.project] : [];
-  const compose = (args, overrides) => run('docker', ['compose', ...composeArgs, ...args], { cwd: root, env, ...overrides });
+  return {
+    compose: (args, overrides) => run('docker', ['compose', ...composeArgs, ...args], { cwd: root, env, ...overrides }),
+    image: env.FHONE_IMAGE
+  };
+}
+
+export async function checkServices(mode, options, action, draft, status = () => {}) {
+  let input;
+  if (action === 'catalog' && ['stt', 'tts', 'voices'].includes(draft?.target)) {
+    input = {
+      target: draft.target,
+      endpoint: voiceEndpoint(draft.endpoint, draft.target === 'stt' ? 'transcription' : 'speech', true)
+    };
+  } else if (action === 'preview') {
+    input = voiceSettings(draft);
+    if (mode === 'docker') input.opencode = openCodeConnection(draft?.opencode);
+  } else {
+    throw new Error('Choose a setup check.');
+  }
+  if (mode === 'opencode') {
+    const check = await import(pathToFileURL(join(options.root, 'packages/gateway/src/setup-check.mjs')).href);
+    if (action === 'catalog') return check.setupCatalog(input);
+    const openCode = async () => {
+      const command = openCodeCommand(options);
+      await command(['service', 'start'], { timeout: 30_000 });
+      const info = JSON.parse(await command(['api', 'GET', '/api/info'], { timeout: 8000 }));
+      if (!/^2\./.test(info.version)) return 'The gateway needs an OpenCode 2 server.';
+    };
+    const [result, openCodeIssue] = await Promise.all([
+      check.setupPreview(input),
+      openCode().catch(() => 'Could not reach the local OpenCode service. Check that OpenCode can start.')
+    ]);
+    return { ...result, openCodeIssue };
+  }
+  if (mode !== 'docker') throw new Error('Choose Docker or OpenCode.');
+  const { compose, image } = await dockerCompose(options);
+  status(image ? 'Checking from the Docker gateway image…' : 'Preparing the Docker gateway image. The first check may take a few minutes…');
+  const output = await compose(['run', '--rm', '--no-deps', '-T', ...(image ? ['--pull', 'missing'] : ['--build']),
+    'fhone', ...checkCommand, action], {
+    input: JSON.stringify(input), timeout: 600_000, outputLimit: 600_000,
+    progress: 'Could not run the check in Docker. Check the Docker engine and use a matching fhone image.'
+  });
+  return JSON.parse(output.split(/\r?\n/).at(-1));
+}
+
+async function docker(options, input, status) {
+  const { compose, image } = await dockerCompose(options);
   await compose(['version'], { progress: 'Docker Compose is unavailable. Install Docker with Compose and reopen fhone.' });
   const activeAddress = async () => {
     const port = (await compose(['port', 'fhone', '4174']).catch(() => '')).match(/:(\d+)\s*$/)?.[1];
@@ -134,12 +235,11 @@ async function docker(options, input, status) {
   if (!url && !options.pairOnly) {
     status('Starting the Docker gateway…');
     if (input) {
-      const image = env.FHONE_IMAGE ? ['--pull', 'missing'] : ['--build'];
-      await compose(['run', '--rm', '--no-deps', '-T', ...image, 'fhone', ...gatewayCommand, 'configure'], {
+      await compose(['run', '--rm', '--no-deps', '-T', ...(image ? ['--pull', 'missing'] : ['--build']), 'fhone', ...gatewayCommand, 'configure'], {
         input: configuration('docker', input), timeout: 600_000,
         progress: 'Docker could not prepare fhone. Make sure Docker is running and the image can be pulled or built.'
       });
-    } else if (!env.FHONE_IMAGE) {
+    } else if (!image) {
       await compose(['build', 'fhone'], { timeout: 600_000, progress: 'Docker could not build fhone. Make sure Docker is running.' });
     }
     await compose(['up', '-d', '--wait', '--wait-timeout', '90', '--no-build'], {
@@ -176,8 +276,7 @@ async function openCode(options, input, status) {
   const dir = process.env.OPENCODE_CONFIG_DIR ||
     join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'opencode');
   if (!isAbsolute(dir)) throw new Error('Set the OpenCode configuration directory to an absolute path.');
-  const binary = options.openCodeBinary || 'opencode';
-  const command = (args, overrides) => run(binary, args, { cwd: homedir(), ...overrides });
+  const command = openCodeCommand(options);
   const rpc = async (method) => {
     const result = JSON.parse(await command(['api', 'POST', `/api/rpc/fhone/${method}`, '--data', '{}'], { timeout: 6000 }));
     if (!result.output?.url) throw new Error('OpenCode did not return the fhone gateway address.');

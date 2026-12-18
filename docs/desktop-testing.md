@@ -16,7 +16,7 @@ If a step fails, record the step number, OS version, app version, and what happe
 
 Use a test OpenCode instance and speech endpoints. Local OpenCode setup restarts its background service.
 
-1. [ ] Open **Gateway setup** from the tray. Choose **Set up Docker**, enter a reachable OpenCode address and the speech fields, and select **Set up and connect**.
-2. [ ] Check that the pairing screen already has the code. Pair, start a voice conversation, and verify a spoken reply.
-3. [ ] Repeat using **Use local OpenCode** with OpenCode 2 installed. Confirm the first reply reaches the local OpenCode instance.
-4. [ ] Restart the selected host and reopen fhone. Confirm it reconnects with the same pairing and voice profile.
+1. [ ] Open **Gateway setup** from the tray. Choose **Set up Docker** while Docker is stopped. Confirm the app shows what to start before displaying the service fields. Start Docker and select **Check again**.
+2. [ ] Add a reachable OpenCode address and both speech endpoints. Try **Find models** or **Find voices**, then select **Test and preview**. Confirm the sample plays and transcription displays text. Try a bad credential, correct it, and verify the other fields retain their values.
+3. [ ] Select **Set up and connect**. Confirm the pairing screen already has the code. Pair and start a conversation to verify a spoken reply.
+4. [ ] Repeat with **Use local OpenCode**. Restart the selected host and check that fhone reconnects with the same pairing and voice profile.

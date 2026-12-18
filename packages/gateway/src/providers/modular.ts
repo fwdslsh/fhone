@@ -1,7 +1,7 @@
 import type { Endpoint, ModularConfig } from '../config';
 import { AgentRejected, AsyncQueue, type VoiceEvent, type VoiceProvider, type VoiceSession, type VoiceSessionConfig } from '../contracts';
-import { openVad, sampleRate, samplesPerFrame, waveFile } from './audio';
-import { providerRequest } from './http';
+import { openVad, sampleRate, samplesPerFrame } from './audio';
+import { speechRequest, transcriptionRequest } from './media.mjs';
 
 const outputRate = 24_000;
 const frameMs = samplesPerFrame * 1000 / sampleRate;
@@ -241,10 +241,7 @@ export class ModularSession implements VoiceSession {
   private async transcribe(utterance: Packet[], stt: Endpoint, signal: AbortSignal) {
     const samples = new Int16Array(utterance.length * samplesPerFrame);
     utterance.forEach((packet, index) => samples.set(packet.pcm, index * samplesPerFrame));
-    const body = new FormData();
-    body.set('file', new File([waveFile(samples, sampleRate)], 'utterance.wav', { type: 'audio/wav' }));
-    body.set('model', stt.model);
-    const response = await providerRequest(stt, 'audio/transcriptions', body, signal);
+    const response = await transcriptionRequest(stt, samples, sampleRate, signal);
     const result = await response.json() as { text?: unknown };
     return typeof result.text === 'string' ? result.text.trim() : '';
   }
@@ -252,10 +249,7 @@ export class ModularSession implements VoiceSession {
   private async speak(text: string, tts: Endpoint, voice: string, signal: AbortSignal) {
     if (!this.session.audio || !text.trim()) return;
     signal.throwIfAborted();
-    const utterance = text.trim();
-    const response = await providerRequest(tts, 'audio/speech', {
-      model: tts.model, input: utterance, voice, response_format: 'pcm'
-    }, signal);
+    const response = await speechRequest(tts, text.trim(), voice, signal);
     let remainder: number | undefined;
     for await (const bytes of response.body!) {
       signal.throwIfAborted();

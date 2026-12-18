@@ -1,22 +1,8 @@
 import { httpsLink, type Result } from '@assistant/protocol';
 import type { Endpoint } from '../config';
+import { providerRequest } from './media.mjs';
 
-export async function providerRequest(endpoint: Endpoint, path: string, body: object | FormData, signal?: AbortSignal) {
-  const headers = new Headers();
-  if (endpoint.token) headers.set('Authorization', `Bearer ${endpoint.token}`);
-  if (!(body instanceof FormData)) headers.set('Content-Type', 'application/json');
-  const deadline = AbortSignal.timeout(90_000);
-  const response = await fetch(`${endpoint.url.replace(/\/+$/, '')}/${path}`, {
-    method: 'POST', headers, redirect: 'error',
-    body: body instanceof FormData ? body : JSON.stringify(body),
-    signal: signal ? AbortSignal.any([signal, deadline]) : deadline
-  });
-  if (!response.ok) {
-    await response.body?.cancel();
-    throw new Error(`Provider ${path} returned HTTP ${response.status}`);
-  }
-  return response;
-}
+export { providerRequest };
 
 export async function normalizeResult(output: string, endpoint?: Endpoint): Promise<Result> {
   const detail = output.trim() || 'The agent finished without a written result.';

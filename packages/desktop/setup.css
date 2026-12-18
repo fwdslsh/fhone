@@ -29,7 +29,14 @@ footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-t
 button { padding: 9px 15px; color: #19291e; background: var(--accent); border: 1px solid transparent; font-weight: 670; cursor: pointer; }
 button:disabled { opacity: .55; cursor: default; }
 #submit { margin-inline-start: auto; }
-#widget { background: transparent; color: inherit; border-color: var(--border); }
+.secondary { background: transparent; color: inherit; border-color: var(--border); }
+button.secondary:hover:not(:disabled) { background: #24362a; }
 :focus-visible { outline: 2px solid #e3a866; outline-offset: 2px; }
 #error { overflow-wrap: anywhere; color: #ffd2ca; }
 .help { border: 0; background: transparent; color: var(--accent); padding: 0 2px; text-decoration: underline; font-weight: inherit; }
+#requirements, #test-result { padding: 11px 12px; border: 1px solid var(--border); border-radius: 9px; }
+#requirement-status { margin: 0 0 8px; }
+#test-details { padding-inline-start: 19px; margin: 0; overflow-wrap: anywhere; }
+#preview { display: block; margin-top: 8px; max-width: 100%; }
+.choice { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+.choice .secondary, #retry { padding: 6px 9px; }
