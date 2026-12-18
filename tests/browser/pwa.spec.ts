@@ -356,49 +356,16 @@ test('uses OpenCode profiles across reload, handoff, and session history at widg
   await expectNoOuterOverflow(page);
 });
 
-test('walks a browser from a setup link into its first OpenCode conversation', async ({ page, request }) => {
+test('a pairing link enrolls a browser without exposing gateway settings', async ({ page, request }) => {
   const { code } = await (await request.post('http://localhost:4185/test-pair')).json();
-  const { url } = await (await request.get('http://localhost:4185/test-opencode-url')).json();
-  await page.goto(`/#setup=${code}`);
-  await expect(page.getByRole('heading', { name: 'Pair this browser' })).toBeVisible();
-  await expect(page).toHaveURL(/\/#setup$/);
-  await expect(page.getByLabel('Pairing code')).toHaveCount(0);
-  expect(await page.evaluate(() => localStorage.getItem('assistant.device-token'))).toBeNull();
-  await page.getByRole('button', { name: 'Pair this browser' }).click();
-  await expect(page.getByRole('heading', { name: 'Connect OpenCode' })).toBeVisible();
-
-  const token = await page.evaluate(() => localStorage.getItem('assistant.device-token'));
-  const headers = { authorization: `Bearer ${token}` };
-  const original = await (await request.get('/api/profiles/default', { headers })).json();
-  try {
-    const addServer = page.getByRole('button', { name: 'Add another server' });
-    if (await addServer.isVisible()) await addServer.click();
-    await page.getByLabel('OpenCode URL').fill(url);
-    await page.getByRole('button', { name: 'Connect instance' }).click();
-    await expect(page.getByRole('heading', { name: 'Connect voice services' })).toBeVisible();
-    const addSpeech = page.getByRole('button', { name: 'Add another connection' });
-    if (await addSpeech.isVisible()) await addSpeech.click();
-    await page.getByLabel('Transcription base URL').fill('http://localhost:4185/v1');
-    await page.getByLabel('Transcription model ID').fill('audio/stt');
-    await page.getByLabel('Speech base URL').fill('http://localhost:4185/v1');
-    await page.getByLabel('Speech model ID').fill('audio/tts');
-    await page.getByLabel('Default voice ID').fill('af_heart');
-    await page.getByRole('button', { name: 'Add speech connection' }).click();
-    await expect(page.getByRole('heading', { name: 'fhone is ready' })).toBeVisible();
-    await page.getByRole('button', { name: 'Get a pairing code' }).click();
-    await expect(page.locator('.setup-code code')).toHaveText(/^[0-9A-F]{10}$/);
-    expect(await page.locator('.setup-code code').textContent()).not.toBe(code);
-    expect((await request.post('/api/pair', { data: { code, name: 'Trying the same setup link twice' } })).status()).toBe(401);
-    await page.getByRole('button', { name: 'Open fhone' }).click();
-    await expect(page).toHaveURL(/\/$/);
-    await page.getByRole('button', { name: 'Open transcript' }).click();
-    await page.getByLabel('Message', { exact: true }).fill('Say hello after setup');
-    await page.getByRole('button', { name: 'Send message' }).click();
-    await expect(page.getByText('other: Say hello after setup', { exact: true })).toBeVisible();
-  } finally {
-    const restore = await request.put('/api/profiles/default', { headers, data: original });
-    expect(restore.ok()).toBe(true);
-  }
+  await page.goto(`/#pair=${code}`);
+  await expect(page.getByRole('heading', { name: 'Pair your device' })).toBeVisible();
+  await expect(page.getByLabel('Pairing code')).toHaveValue(code);
+  await expect(page).toHaveURL(/\/$/);
+  expect((await request.get('/api/profiles/default')).status()).toBe(401);
+  await page.getByRole('button', { name: 'Pair device' }).click();
+  await expect(page.getByRole('button', { name: 'Settings', exact: true })).toBeVisible();
+  expect((await request.post('/api/pair', { data: { code, name: 'Second use' } })).status()).toBe(401);
 });
 
 test('shares a one-time pairing link without signing out an already paired browser', async ({ page, browser, request }, testInfo) => {
@@ -419,7 +386,7 @@ test('shares a one-time pairing link without signing out an already paired brows
   await page.getByRole('button', { name: 'Generate pairing code' }).click();
   await page.getByRole('button', { name: 'Copy pairing link' }).click();
   await expect(page.getByRole('button', { name: 'Link copied' })).toBeVisible();
-  const invite = (await page.locator('.setup-code code').innerText()).trim();
+  const invite = (await page.locator('.pairing-invite code').innerText()).trim();
   const link = new URL((await page.evaluate(() => sessionStorage.getItem('test.pairing-link')))!);
   expect(link.hash).toBe(`#pair=${invite}`);
 

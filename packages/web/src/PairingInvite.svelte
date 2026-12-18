@@ -23,7 +23,7 @@
   }
 </script>
 
-<div class="setup-code">
+<div class="pairing-invite">
   <div role="status"><strong>Pairing code</strong><code>{invite.code}</code><small>Use it once within five minutes.</small></div>
   <span class="button-row">
     <button type="button" class="secondary small" onclick={() => copy('link')}>{copied === 'link' ? 'Link copied' : 'Copy pairing link'}</button>

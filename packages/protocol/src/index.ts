@@ -3,9 +3,9 @@ import { z } from 'zod';
 export type PairingCode = { code: string; expires: number };
 export const pairingCodePattern = /^[0-9a-f]{10}$/i;
 
-export function pairingLink(base: string, code: string, purpose: 'pair' | 'setup' = 'pair') {
+export function pairingLink(base: string, code: string) {
   const url = new URL(base);
-  url.hash = new URLSearchParams({ [purpose]: code }).toString();
+  url.hash = new URLSearchParams({ pair: code }).toString();
   return url.href;
 }
 

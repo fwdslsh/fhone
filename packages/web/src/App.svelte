@@ -5,7 +5,6 @@
   import Icon from './Icon.svelte';
   import Picker from './Picker.svelte';
   import SessionBrowser from './SessionBrowser.svelte';
-  import SetupWizard from './SetupWizard.svelte';
   import PairingInvite from './PairingInvite.svelte';
   import OpenCodeConnectionForm from './OpenCodeConnectionForm.svelte';
   import SpeechProviderForm from './SpeechProviderForm.svelte';
@@ -25,8 +24,6 @@
   const tokenKey = 'assistant.device-token';
   const speakerVolumeKey = 'assistant.speaker-volume';
   const defaultSpeakerVolume = 70;
-  let setupCode = $state('');
-  let showSetup = $state(false);
   const initialToken = localStorage.getItem(tokenKey) ?? '';
   let token = $state(initialToken);
   let view = $state<View>('overview');
@@ -708,39 +705,16 @@
     return response;
   }
 
-  async function saveSetupProfile(instance: string, voice: string) {
-    if (!selected) throw new Error('Your assistant profile did not load.');
-    const draft: Profile = { ...selected, delegation: { ...selected.delegation } };
-    applyInstance(draft, instance);
-    if (voice !== draft.voice.provider) draft.voice = { provider: voice, voice: 'default' };
-    await writeProfile(profileId, draft);
-  }
-
   function readPairingLink() {
     const params = new URLSearchParams(location.hash.slice(1));
-    const setup = params.get('setup');
-    const path = location.pathname + location.search;
-    if (setup !== null) {
-      setupCode = pairingCodePattern.test(setup) ? setup : '';
-      history.replaceState(history.state, '', `${path}#setup`);
-      showSetup = true;
-      return;
-    }
     const invite = params.get('pair');
+    const path = location.pathname + location.search;
     if (invite === null) return;
     history.replaceState(history.state, '', path);
     if (token) return;
-    showSetup = false;
     const valid = pairingCodePattern.test(invite);
     pairCode = valid ? invite.toUpperCase() : '';
     pageError = valid ? '' : 'This pairing link is invalid. Enter a pairing code.';
-  }
-
-  function finishBrowserSetup() {
-    showSetup = false;
-    setupCode = '';
-    history.replaceState(history.state, '', `${location.pathname}${location.search}`);
-    void tick().then(() => document.getElementById(viewFocus.overview)?.focus({ preventScroll: true }));
   }
 
   async function saveProfile(asNew: boolean) {
@@ -952,14 +926,7 @@
   {/if}
 {/snippet}
 
-{#if showSetup}
-  {#key setupCode}
-    <SetupWizard launchCode={setupCode} paired={Boolean(token)} ready={Boolean(selected)} {instances} {providers}
-      instanceId={routeInstance?.id} providerId={provider?.defaults ? provider.id : undefined} onPair={pairBrowser}
-      onAddInstance={addInstance} onAddSpeech={addSpeech} onSave={saveSetupProfile} onCode={issuePairingCode}
-      onRetry={() => { pageError = ''; return connect(); }} onFinish={finishBrowserSetup} connectionError={pageError} />
-  {/key}
-{:else if !token}
+{#if !token}
   <main class="pair-page">
     <section class="pair-card">
       <div class="brand-symbol"><Icon name="wave" size={25}/></div>

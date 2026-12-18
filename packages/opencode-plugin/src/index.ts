@@ -7,12 +7,13 @@ import { Plugin, Rpc } from '@opencode/plugin';
 import { env } from 'onnxruntime-web/wasm';
 import { z } from 'zod';
 import { pairingLink } from '../../protocol/src/index';
-import { loadConfig, standaloneConfig, type OpenCodeConfig } from '../../gateway/src/config';
+import { gatewayConfig, type OpenCodeConfig } from '../../gateway/src/config';
 import { createGateway } from '../../gateway/src/main';
 import { Store } from '../../gateway/src/store';
 
 const id = 'fhone';
 const webRoot = fileURLToPath(new URL('../../web/', import.meta.url));
+const setupConfig = fileURLToPath(new URL('../../setup.json', import.meta.url));
 const registryKey = Symbol.for('dev.fwdslsh.fhone.opencode.gateway');
 
 const absolutePath = z.string().refine(isAbsolute, 'Use an absolute path');
@@ -46,10 +47,10 @@ const rpc = Rpc.define({
       input: emptyInput,
       output: {
         type: 'object',
-        required: ['code', 'expires', 'url', 'setupUrl', 'pairUrl'],
+        required: ['code', 'expires', 'url', 'pairUrl'],
         properties: {
           code: { type: 'string' }, expires: { type: 'integer' },
-          url: { type: 'string' }, setupUrl: { type: 'string' }, pairUrl: { type: 'string' }
+          url: { type: 'string' }, pairUrl: { type: 'string' }
         }
       }
     }
@@ -85,12 +86,12 @@ async function start(options: z.output<typeof optionsSchema>, db: string) {
     throw new Error('fhone web assets are missing. Install the built plugin package.');
   }
   env.wasm.wasmPaths = new URL('./', import.meta.url).href;
-  const config = options.configPath ? await loadConfig(options.configPath) : standaloneConfig();
-  if (!options.configPath) {
+  const config = await gatewayConfig(db, options.configPath, setupConfig);
+  if (!options.configPath && config.projects.default && !config.projects.default.adapter && !config.agents.local) {
     const host = await hostConnection();
     if (host) {
       config.agents.local = host;
-      config.projects.default = { adapter: 'local' };
+      config.projects.default.adapter = 'local';
     }
   }
   const store = new Store(db);
@@ -146,7 +147,9 @@ export default Plugin.define({
   id,
   async setup(ctx) {
     if (typeof Bun === 'undefined') throw new Error('fhone requires an OpenCode server running on Bun.');
-    const { running, release } = await acquire(optionsSchema.parse(ctx.options ?? {}));
+    const options = ctx.options ?? {};
+    const installed = await Bun.file(setupConfig).exists();
+    const { running, release } = await acquire(optionsSchema.parse(installed ? { port: 4175, ...options } : options));
     try {
       const registration = await ctx.rpc.register(rpc, {
         status: async () => ({ url: running.url }),
@@ -155,7 +158,6 @@ export default Plugin.define({
           return {
             ...pairing,
             url: running.url,
-            setupUrl: pairingLink(running.url, pairing.code, 'setup'),
             pairUrl: pairingLink(running.url, pairing.code)
           };
         }

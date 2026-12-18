@@ -5,7 +5,7 @@ import {
   type Command, type Envelope, type EventPayloads, type EventType, type OpenCodeInstance, type ProviderInfo
 } from '@assistant/protocol';
 import type { ServerWebSocket } from 'bun';
-import { defaultProfile, instanceConfig, loadConfig, modularDefaults, speechProviderConfig, standaloneConfig, type Config } from './config';
+import { configureGateway, defaultProfile, gatewayConfig, instanceConfig, modularDefaults, speechProviderConfig, type Config } from './config';
 import { Store } from './store';
 import { speechCatalog, projectAgents, validateProfile } from './catalog';
 import { OpenCodeAgent } from './agents/opencode';
@@ -439,22 +439,30 @@ export function createGateway(initialConfig: Config, store: Store, options: { po
 
 if (import.meta.main) {
   const path = Bun.env.ASSISTANT_DB ?? './data/assistant.sqlite';
-  const store = new Store(path);
   const [verb, second, argument, localUrl] = Bun.argv.slice(2);
-  if (verb === 'pair' && second === 'code') {
+  if (verb === 'configure') {
+    try {
+      await configureGateway(path, await Bun.stdin.text(), Bun.env.ASSISTANT_CONFIG);
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : 'Could not save the gateway configuration');
+      process.exitCode = 1;
+    }
+  } else if (verb === 'pair' && second === 'code') {
+    const store = new Store(path);
     const pairing = store.issueCode();
     const url = Bun.env.ASSISTANT_ORIGIN || localUrl;
     if (argument === '--json') console.log(JSON.stringify({ ...pairing, url, pairUrl: url ? pairingLink(url, pairing.code) : undefined }));
-    else if (argument === '--setup-url' && url) console.log(pairingLink(url, pairing.code, 'setup'));
     else if (argument === '--instructions' && url) {
       console.log(`Open fhone at ${url}\n\nPairing code: ${pairing.code}\nUse this code within five minutes. It works once.`);
     } else console.log(pairing.code);
     store.db.close();
-  }
-  else if (verb === 'device' && second === 'revoke' && argument) {
+  } else if (verb === 'device' && second === 'revoke' && argument) {
+    const store = new Store(path);
     if (!store.revoke(argument)) { console.error('Device is unavailable'); process.exitCode = 1; }
+    store.db.close();
   } else {
-    const config = Bun.env.ASSISTANT_CONFIG ? await loadConfig(Bun.env.ASSISTANT_CONFIG) : standaloneConfig();
+    const config = await gatewayConfig(path, Bun.env.ASSISTANT_CONFIG);
+    const store = new Store(path);
     const gateway = createGateway(config, store, {
       port: Number(Bun.env.ASSISTANT_PORT ?? 4174),
       hostname: Bun.env.ASSISTANT_HOST ?? '127.0.0.1',

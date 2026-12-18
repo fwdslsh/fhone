@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createGateway } from '../packages/gateway/src/main';
-import { loadConfig, standaloneConfig, type Config } from '../packages/gateway/src/config';
+import { configureGateway, gatewayConfig, loadConfig, standaloneConfig, type Config } from '../packages/gateway/src/config';
 import { Store } from '../packages/gateway/src/store';
 import { openVad } from '../packages/gateway/src/providers/audio';
 import { encodeAudio, stream, type OpenCodeSessionHistory, type OpenCodeSessionPage } from '../packages/protocol/src/index';
@@ -26,6 +26,28 @@ const pair = (name = 'Browser') => store.pair(store.issueCode().code, name)!;
 const post = (path: string, json: unknown, token?: string) => fetch(new URL(path, gateway.server.url), {
   method: 'POST', body: JSON.stringify(json),
   headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) }
+});
+
+test('validates and saves local host setup once before the first device pairs', async () => {
+  const path = join(directory, 'managed', 'assistant.sqlite');
+  await expect(configureGateway(path, '{"voice":{}}')).rejects.toThrow('Invalid gateway configuration');
+  expect(await Bun.file(join(directory, 'managed', 'setup.json')).exists()).toBe(false);
+
+  const speech = {
+    type: 'modular', voices: ['isabella'],
+    stt: { url: 'https://stt.example.com/v1', model: 'whisper', token: 'literal-${SERVICE_KEY}' },
+    tts: { url: 'https://tts.example.com/v1', model: 'tts' }
+  };
+  const initial = {
+    voice: { default: 'speech', providers: { speech } }, projects: { default: { adapter: 'lab' } },
+    agents: { lab: { type: 'opencode', url: 'https://opencode.example.com' } }
+  };
+  await configureGateway(path, JSON.stringify(initial));
+  await configureGateway(path, JSON.stringify({ ...initial, agents: {} }));
+  const loaded = await gatewayConfig(path);
+  expect(loaded.voice.providers.speech).toMatchObject(speech);
+  expect(loaded.projects.default.adapter).toBe('lab');
+  if (process.platform !== 'win32') expect(statSync(join(directory, 'managed', 'setup.json')).mode & 0o777).toBe(0o600);
 });
 
 test('configures a fresh gateway with OpenCode and separate speech endpoints and restores them after restart', async () => {

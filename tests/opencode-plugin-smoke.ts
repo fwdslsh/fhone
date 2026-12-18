@@ -114,10 +114,9 @@ try {
   expect(rejected.status).toBe(401);
   await cli(['api', 'GET', '/api/plugin']);
   await rpc<{ url: string }>(upstream, 'status');
-  const { output: { code, url, setupUrl, pairUrl } } = await cli<{ output: { code: string; url: string; setupUrl: string; pairUrl: string } }>([
+  const { output: { code, url, pairUrl } } = await cli<{ output: { code: string; url: string; pairUrl: string } }>([
     'api', 'POST', '/api/rpc/fhone/pair', '--data', '{}'
   ]);
-  expect(new URL(setupUrl).hash).toBe(`#setup=${code}`);
   expect(new URL(pairUrl).hash).toBe(`#pair=${code}`);
   expect(new URL(pairUrl).origin).toBe(new URL(url).origin);
   const secondLocation = await rpc<{ url: string }>(upstream, 'status', alternate);

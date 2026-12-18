@@ -1,3 +1,5 @@
+import { link, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { parse } from 'yaml';
 import { z } from 'zod';
 import { agentModelSchema, profileSchema, type OpenCodeInstanceInput, type Profile, type SpeechProviderInput } from '@assistant/protocol';
@@ -61,14 +63,51 @@ function resolveEnvironment(value: unknown): unknown {
   return value;
 }
 
-export async function loadConfig(path: string): Promise<Config> {
-  const data = schema.parse(resolveEnvironment(parse(await Bun.file(path).text())));
+function validateConfig(input: unknown): Config {
+  const result = schema.safeParse(input);
+  if (!result.success) {
+    const field = result.error.issues[0]?.path.join('.');
+    throw new Error(field ? `Invalid gateway configuration at ${field}` : 'Invalid gateway configuration');
+  }
+  const data = result.data;
   if (!Object.hasOwn(data.voice.providers, data.voice.default)) throw new Error('Default voice provider is unknown');
   if (!Object.keys(data.projects).length) throw new Error('Configure at least one project');
   for (const [name, entry] of Object.entries(data.projects)) {
     if (entry.adapter && !Object.hasOwn(data.agents, entry.adapter)) throw new Error(`Project ${name} references an unknown adapter`);
   }
   return data;
+}
+
+export async function loadConfig(path: string): Promise<Config> {
+  return validateConfig(resolveEnvironment(parse(await Bun.file(path).text())));
+}
+
+const setupConfigPath = (db: string) => join(dirname(db), 'setup.json');
+
+export async function gatewayConfig(db: string, configPath?: string, installedConfig?: string): Promise<Config> {
+  if (configPath) return loadConfig(configPath);
+  const saved = Bun.file(installedConfig ?? setupConfigPath(db));
+  return await saved.exists() ? validateConfig(await saved.json()) : standaloneConfig();
+}
+
+export async function configureGateway(db: string, input: string, configPath?: string) {
+  if (configPath || await Bun.file(setupConfigPath(db)).exists()) return;
+  let parsed: unknown;
+  try { parsed = JSON.parse(input); }
+  catch { throw new Error('Setup requires a valid JSON configuration'); }
+  const config = validateConfig(parsed);
+  const directory = dirname(db);
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const staging = await mkdtemp(join(directory, '.setup-'));
+  try {
+    const file = join(staging, 'config.json');
+    await writeFile(file, JSON.stringify(config), { mode: 0o600 });
+    await link(file, setupConfigPath(db));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+  } finally {
+    await rm(staging, { recursive: true, force: true });
+  }
 }
 
 export function standaloneConfig(): Config {
