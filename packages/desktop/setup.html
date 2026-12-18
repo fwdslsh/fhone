@@ -4,19 +4,81 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; form-action 'none'; base-uri 'none'">
-  <title>Connect fhone</title>
+  <title>Set up fhone</title>
   <link rel="stylesheet" href="setup.css">
   <script src="setup.js" defer></script>
 </head>
 <body>
   <main>
-    <h1>Connect fhone</h1>
-    <p>Enter the address of your fhone server. Open Settings → Devices on a paired device to get a pairing code.</p>
+    <header>
+      <h1>Set up fhone</h1>
+      <p>Connect to a gateway or set one up on this computer.</p>
+    </header>
     <form>
-      <label for="origin">Gateway address</label>
-      <input id="origin" type="url" placeholder="https://fhone.example.com" autocomplete="url" spellcheck="false" required>
+      <fieldset id="modes">
+        <legend>Gateway</legend>
+        <label><input type="radio" name="mode" value="connect" checked> Connect existing</label>
+        <label><input type="radio" name="mode" value="docker"> Set up Docker</label>
+        <label><input type="radio" name="mode" value="opencode"> Use local OpenCode</label>
+      </fieldset>
+      <fieldset id="connect">
+        <label for="origin">Gateway address</label>
+        <input id="origin" type="url" placeholder="https://fhone.example.com" autocomplete="url" spellcheck="false" required>
+        <label for="code">Pairing code <span>optional</span></label>
+        <input id="code" type="text" maxlength="10" autocomplete="one-time-code" spellcheck="false">
+        <p>Get a code from Settings → Devices on a paired device or from the host’s setup command.</p>
+      </fieldset>
+      <fieldset id="docker" disabled hidden>
+        <legend>OpenCode server</legend>
+        <p>Start Docker with Compose first. Use an OpenCode address the container can reach. <button class="help" type="button" data-help="docker">Docker install instructions</button></p>
+        <label for="opencode-url">OpenCode URL</label>
+        <input id="opencode-url" type="url" placeholder="https://opencode.example.com" spellcheck="false" required>
+        <label for="auth">Authentication</label>
+        <select id="auth">
+          <option value="none">None</option>
+          <option value="basic">Username and password</option>
+          <option value="bearer">Bearer key</option>
+        </select>
+        <fieldset id="basic" disabled hidden>
+          <label for="username">Username</label>
+          <input id="username" value="opencode" autocomplete="off" required>
+          <label for="password">Password</label>
+          <input id="password" type="password" autocomplete="off" required>
+        </fieldset>
+        <fieldset id="bearer" disabled hidden>
+          <label for="opencode-token">OpenCode API key</label>
+          <input id="opencode-token" type="password" autocomplete="off" required>
+        </fieldset>
+      </fieldset>
+      <p id="opencode" hidden>Install OpenCode 2 first. fhone will install its plugin and restart the local OpenCode background service. <button class="help" type="button" data-help="opencode">OpenCode install instructions</button></p>
+      <div id="speech" hidden>
+        <fieldset disabled>
+          <legend>Speech to text</legend>
+          <label for="stt-url">Transcription base URL</label>
+          <input id="stt-url" type="url" placeholder="https://speech.example.com/v1" spellcheck="false" required>
+          <label for="stt-model">Transcription model ID</label>
+          <input id="stt-model" placeholder="whisper-1" required>
+          <label for="stt-token">Transcription API key <span>optional</span></label>
+          <input id="stt-token" type="password" autocomplete="off">
+        </fieldset>
+        <fieldset disabled>
+          <legend>Text to speech</legend>
+          <label for="tts-url">Speech base URL</label>
+          <input id="tts-url" type="url" placeholder="https://speech.example.com/v1" spellcheck="false" required>
+          <label for="tts-model">Speech model ID</label>
+          <input id="tts-model" placeholder="tts-1" required>
+          <label for="tts-token">Speech API key <span>optional</span></label>
+          <input id="tts-token" type="password" autocomplete="off">
+          <label for="voice">Default voice ID</label>
+          <input id="voice" placeholder="alloy" required>
+        </fieldset>
+      </div>
       <p id="error" role="alert" hidden></p>
-      <button type="submit" disabled>Connect</button>
+      <p id="status" role="status" hidden></p>
+      <footer>
+        <button id="widget" type="button" hidden>Install KDE widget</button>
+        <button id="submit" type="submit" disabled>Connect</button>
+      </footer>
     </form>
   </main>
 </body>

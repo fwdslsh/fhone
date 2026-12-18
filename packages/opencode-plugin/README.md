@@ -2,7 +2,9 @@
 
 This server plugin runs the fhone gateway inside a Bun-based OpenCode 2 server. It serves the fhone web app and uses the existing speech-to-text and text-to-speech endpoints. The packaged install was tested with OpenCode 2.2.6 on Linux.
 
-## Install and pair
+Use **Use local OpenCode** in desktop setup or `./setup.sh opencode --config FILE` to install and configure the plugin. See [setup](https://github.com/fwdslsh/fhone/blob/main/docs/setup.md#terminal) for the config format. Guided setup starts the gateway locally on port 4175.
+
+## Install and pair manually
 
 1. Extract `fhone-opencode-plugin-0.0.1.tgz` to a folder you can keep. Add the absolute path to its extracted `package` directory to the `plugins` array in your global `opencode.json(c)`. Preserve the other plugins in that array. On Windows, use forward slashes in the path.
 2. Restart the OpenCode background service. Run these commands where the plugin is configured.
@@ -13,9 +15,9 @@ This server plugin runs the fhone gateway inside a Bun-based OpenCode 2 server. 
    opencode api POST /api/rpc/fhone/pair --data '{}'
    ```
 
-3. Open the returned `setupUrl` to pair this browser and configure your existing speech endpoints. For an additional phone or browser, open `pairUrl` on that device and select **Pair device**. For a tray or KDE client, enter `url` as its gateway and use `code`. Each code works once and expires after five minutes. Generate a fresh one for each device.
+3. Open the returned `pairUrl` and select **Pair device**. For the desktop app or KDE widget, enter `url` as its gateway and use `code`. Set your speech services in **Settings → Audio** if you did not supply a config file. Each code works once and expires after five minutes.
 
-The default client address is `http://127.0.0.1:4174`. The plugin detects its own registered OpenCode background service when available. If you use a foreground OpenCode server or another instance, enter its connection in the setup wizard.
+The default client address is `http://127.0.0.1:4174`. The plugin detects its own registered OpenCode background service when available. If you use a foreground OpenCode server or another instance, add its connection in **Settings → OpenCode**.
 
 ## Configure the host
 

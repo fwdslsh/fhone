@@ -2,8 +2,8 @@
 
 Run this checklist on macOS and Windows. Have a hosted fhone gateway, a paired browser or device to issue a code, and a microphone and speakers or headset ready.
 
-1. [ ] **Build and install.** Run `npm ci` in `packages/desktop`, then run `npm run dist:mac` on macOS or `npm run dist:win` on Windows. Install from `packages/desktop/dist/` and launch fhone. On macOS, check signing and any Gatekeeper prompt. On Windows, check the installer and any SmartScreen prompt.
-2. [ ] **Connect and pair.** Enter your gateway address. Get a pairing code from **Settings → Devices** on a paired device, then enter it in fhone. Right-click the tray icon, choose **Quit fhone**, and relaunch. Confirm the app opens without asking for another code.
+1. [ ] **Build and install.** Run `bun install --frozen-lockfile` in the repo, then `npm ci` in `packages/desktop`, then run `npm run dist:mac` on macOS or `npm run dist:win` on Windows. Install from `packages/desktop/dist/` and launch fhone. On macOS, check signing and any Gatekeeper prompt. On Windows, check the installer and any SmartScreen prompt.
+2. [ ] **Connect and pair.** Choose **Connect existing** and enter your gateway address. Get a pairing code from **Settings → Devices** on a paired device, then enter it in fhone. Right-click the tray icon, choose **Quit fhone**, and relaunch. Confirm the app opens without asking for another code.
 3. [ ] **Check the tray controls.** Click the menu-bar or tray icon to show and hide the window. Confirm it opens fully on screen and the window’s close button hides it. Right-click the icon and toggle **Keep on top**. Switch to another app to confirm the pin works.
 4. [ ] **Check audio and permissions.** Start a conversation, allow microphone access, and ask for a longer reply. Confirm you can hear it on your speakers or headset. Speak over the reply and confirm playback stops. Disable microphone access in your system privacy settings, confirm fhone reports the problem, then re-enable it and repeat the voice check.
 5. [ ] **Hide during a reply.** Hide the window while a reply is playing, then reopen it. Confirm playback continued while hidden and the same conversation is open. Briefly sleep and wake the computer, then verify you can continue the conversation.
@@ -11,3 +11,12 @@ Run this checklist on macOS and Windows. Have a hosted fhone gateway, a paired b
 7. [ ] **End and quit.** Start a conversation, then choose **End conversation** and check that the microphone is released. Right-click the tray icon and choose **Quit fhone**. Confirm the tray icon disappears.
 
 If a step fails, record the step number, OS version, app version, and what happened.
+
+## Test first-run hosting
+
+Use a test OpenCode instance and speech endpoints. Local OpenCode setup restarts its background service.
+
+1. [ ] Open **Gateway setup** from the tray. Choose **Set up Docker**, enter a reachable OpenCode address and the speech fields, and select **Set up and connect**.
+2. [ ] Check that the pairing screen already has the code. Pair, start a voice conversation, and verify a spoken reply.
+3. [ ] Repeat using **Use local OpenCode** with OpenCode 2 installed. Confirm the first reply reaches the local OpenCode instance.
+4. [ ] Restart the selected host and reopen fhone. Confirm it reconnects with the same pairing and voice profile.

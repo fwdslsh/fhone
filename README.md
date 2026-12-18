@@ -8,11 +8,11 @@
 
 ## Try it
 
-1. Start Docker with Compose. Have your OpenCode 2 server URL and speech service details handy. [Service requirements](docs/deployment.md#service-requirements)
-2. [Download and extract fhone](https://github.com/fwdslsh/fhone/archive/refs/heads/main.zip). Double-click `setup.command` on macOS or `setup.cmd` on Windows. On Linux, run `bash setup.command` from the extracted folder.
-3. In the browser, select **Pair this browser**, connect OpenCode and your speech services, then select **Open fhone**.
+1. Install the macOS or Windows app from [fhone releases](https://github.com/fwdslsh/fhone/releases), or run the [terminal setup](docs/setup.md#terminal).
+2. Connect to an existing fhone gateway, host it with Docker, or install the plugin on a local OpenCode 2 server.
+3. Pair this device. Use **Settings → Devices** to pair your phone next.
 
-Once it works, use **Settings → Devices** to pair a phone or another browser. For setup without Docker, install the [OpenCode server plugin](packages/opencode-plugin/README.md).
+New gateways need [speech-to-text and text-to-speech services](docs/deployment.md#service-requirements).
 
 ## Guides
 

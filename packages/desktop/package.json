@@ -2,15 +2,16 @@
   "name": "fhone-desktop",
   "version": "0.0.1",
   "private": true,
-  "description": "Menu-bar and system-tray client for a hosted fhone gateway",
+  "description": "Desktop setup, menu-bar and system-tray client for fhone",
   "license": "MIT",
   "type": "module",
   "main": "main.mjs",
   "scripts": {
     "start": "electron .",
     "test": "node --test settings.test.mjs",
-    "dist:mac": "electron-builder --mac",
-    "dist:win": "electron-builder --win"
+    "build:plugin": "bun --cwd ../.. run package:opencode",
+    "dist:mac": "npm run build:plugin && electron-builder --mac",
+    "dist:win": "npm run build:plugin && electron-builder --win"
   },
   "devDependencies": {
     "electron": "45.7.0",
@@ -22,7 +23,23 @@
   "build": {
     "appId": "dev.fwdslsh.fhone.desktop",
     "productName": "fhone",
-    "extraResources": [{ "from": "../../LICENSE", "to": "LICENSE" }],
+    "extraResources": [
+      { "from": "../../LICENSE", "to": "LICENSE" },
+      { "from": "../setup", "to": "setup", "filter": ["provision.mjs"] },
+      { "from": "../opencode-plugin/dist/fhone-opencode-plugin", "to": "opencode-plugin" },
+      {
+        "from": "../..",
+        "to": "gateway-source",
+        "filter": [
+          "Dockerfile", ".dockerignore", "compose.yaml", "package.json", "bun.lock", "tsconfig.json",
+          "LICENSE", "docs/licenses.md",
+          "packages/gateway/package.json", "packages/gateway/src/**", "packages/gateway/models/**",
+          "packages/protocol/package.json", "packages/protocol/src/**",
+          "packages/web/package.json", "packages/web/tsconfig.json", "packages/web/vite.config.ts",
+          "packages/web/index.html", "packages/web/src/**", "packages/web/public/**"
+        ]
+      }
+    ],
     "files": [
       "main.mjs",
       "settings.mjs",
@@ -47,6 +64,9 @@
     "win": {
       "icon": "../web/public/icon-512.png",
       "target": ["nsis"]
+    },
+    "linux": {
+      "extraResources": [{ "from": "../kde/package", "to": "kde-widget" }]
     },
     "nsis": {
       "shortcutName": "fhone",

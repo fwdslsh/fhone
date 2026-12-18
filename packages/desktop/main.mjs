@@ -7,14 +7,27 @@ import { gatewayOrigin, matchesOrigin, readSettings, writeSettings } from './set
 
 const isMac = process.platform === 'darwin';
 const setupFile = fileURLToPath(new URL('./setup.html', import.meta.url));
-const setupUrl = pathToFileURL(setupFile).href;
+const setupPageUrl = pathToFileURL(setupFile).href;
 const assets = fileURLToPath(new URL('./assets/', import.meta.url));
+const source = app.isPackaged ? process.resourcesPath : fileURLToPath(new URL('../../', import.meta.url));
+const { installWidget, provision } = await import(pathToFileURL(join(source, app.isPackaged
+  ? 'setup/provision.mjs' : 'packages/setup/provision.mjs')).href);
+const services = {
+  root: app.isPackaged ? join(source, 'gateway-source') : source,
+  plugin: join(source, app.isPackaged ? 'opencode-plugin' : 'packages/opencode-plugin/dist/fhone-opencode-plugin'),
+  project: process.env.COMPOSE_PROJECT_NAME || 'fhone'
+};
+const installLinks = new Map([
+  ['docker', 'https://docs.docker.com/compose/install/'],
+  ['opencode', 'https://opencode.ai/docs/#install']
+]);
 let settingsFile;
 let settings;
 let tray;
 let assistant;
 let setup;
 let setupIssue = '';
+let setupBusy = false;
 let quitting = false;
 let promptingLink = false;
 
@@ -43,7 +56,7 @@ function windowBounds() {
 }
 
 function openSetup(issue = '') {
-  if (setup && !issue) {
+  if (setup && (setupBusy || !issue)) {
     show(setup);
     return;
   }
@@ -52,11 +65,11 @@ function openSetup(issue = '') {
   const parent = assistant?.isVisible() ? assistant : undefined;
   const window = new BrowserWindow({
     parent,
-    title: 'Connect fhone',
-    width: 448,
-    height: 390,
-    minWidth: 330,
-    minHeight: 340,
+    title: 'Set up fhone',
+    width: 560,
+    height: 720,
+    minWidth: 360,
+    minHeight: 400,
     show: false,
     autoHideMenuBar: true,
     webPreferences: {
@@ -74,6 +87,7 @@ function openSetup(issue = '') {
   contents.on('will-frame-navigate', (event) => event.preventDefault());
   contents.on('will-redirect', (event) => event.preventDefault());
   contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  window.on('close', (event) => { if (setupBusy && !quitting) event.preventDefault(); });
   window.on('closed', () => { if (setup === window) setup = undefined; });
   window.once('ready-to-show', () => show(window));
   void window.loadFile(setupFile).catch((error) => {
@@ -83,7 +97,7 @@ function openSetup(issue = '') {
 
 function ensureSetupSender(event) {
   if (!setup || event.sender !== setup.webContents || event.senderFrame !== event.sender.mainFrame ||
-      event.senderFrame?.url !== setupUrl) throw new Error('This action is available from the gateway setup window.');
+      event.senderFrame?.url !== setupPageUrl) throw new Error('This action is available from the gateway setup window.');
 }
 
 function configurePermissions(contents, origin) {
@@ -137,13 +151,14 @@ async function confirmLink(window, value) {
   }
 }
 
-function openAssistant() {
+function openAssistant(pairingLink) {
   if (!settings.origin) {
     openSetup(settings.issue);
     return;
   }
   if (assistant) {
-    show(assistant);
+    if (pairingLink) void loadGateway(assistant, pairingLink);
+    else show(assistant);
     return;
   }
 
@@ -190,7 +205,7 @@ function openAssistant() {
   contents.on('did-navigate', (_event, _url, status) => {
     if (status >= 400) gatewayFailed(window, `The gateway returned HTTP ${status}. Check the address and try again.`);
   });
-  void loadGateway(window, origin);
+  void loadGateway(window, pairingLink ?? origin);
 }
 
 function gatewayFailed(window, issue) {
@@ -229,10 +244,10 @@ function keepOnTop(checked) {
 
 function trayMenu() {
   return Menu.buildFromTemplate([
-    { label: 'Open fhone', click: openAssistant },
+    { label: 'Open fhone', click: () => openAssistant() },
     { label: 'Keep on top', type: 'checkbox', checked: settings.keepOnTop, enabled: Boolean(settings.origin),
       click: (item) => keepOnTop(item.checked) },
-    { label: 'Change gateway…', click: () => openSetup() },
+    { label: 'Gateway setup…', click: () => openSetup() },
     { label: 'Reload fhone', enabled: Boolean(settings.origin), click: reloadGateway },
     { type: 'separator' },
     { label: 'Quit fhone', click: () => app.quit() }
@@ -261,16 +276,33 @@ function start() {
 
   ipcMain.handle('gateway:read', (event) => {
     ensureSetupSender(event);
-    return { origin: settings.origin, issue: setupIssue || settings.issue };
+    return { origin: settings.origin, issue: setupIssue || settings.issue, kde: process.platform === 'linux' };
   });
-  ipcMain.handle('gateway:save', (event, value) => {
+  ipcMain.handle('gateway:save', async (event, choice) => {
     ensureSetupSender(event);
+    if (setupBusy) return 'Setup is already running.';
+    const window = setup;
     let origin;
+    let code;
+    setupBusy = true;
     try {
-      origin = gatewayOrigin(value);
+      if (choice?.mode === 'connect') {
+        origin = gatewayOrigin(choice.origin);
+        code = typeof choice.code === 'string' ? choice.code.trim() : '';
+      } else {
+        const result = await provision(choice?.mode, services, choice?.config, message => {
+          if (!window.isDestroyed()) window.webContents.send('gateway:progress', message);
+        });
+        origin = gatewayOrigin(result.url);
+        code = result.code;
+      }
+      if (code && !/^[0-9a-f]{10}$/i.test(code)) return 'Enter the 10-character pairing code.';
     } catch (error) {
       return error.message;
+    } finally {
+      setupBusy = false;
     }
+    if (quitting || setup !== window) return;
     const updated = { origin, keepOnTop: settings.keepOnTop };
     try {
       writeSettings(settingsFile, updated);
@@ -279,9 +311,26 @@ function start() {
     }
     const changed = origin !== settings.origin;
     settings = updated;
-    setup.close();
+    window.close();
     if (changed) assistant?.destroy();
-    openAssistant();
+    openAssistant(code ? new URL(`/#pair=${code}`, origin).href : undefined);
+  });
+  ipcMain.handle('gateway:widget', async (event) => {
+    ensureSetupSender(event);
+    if (setupBusy) return 'Setup is already running.';
+    setupBusy = true;
+    try {
+      await installWidget(join(source, app.isPackaged ? 'kde-widget' : 'packages/kde/package'));
+    } catch (error) {
+      return error.message;
+    } finally {
+      setupBusy = false;
+    }
+  });
+  ipcMain.handle('gateway:help', async (event, tool) => {
+    ensureSetupSender(event);
+    const link = installLinks.get(tool);
+    if (link) await shell.openExternal(link);
   });
 
   const image = nativeImage.createFromPath(join(assets, isMac ? 'trayTemplate.png' : 'tray.png'));

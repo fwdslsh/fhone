@@ -2,7 +2,7 @@
 
 Run the [setup launcher](https://github.com/fwdslsh/fhone/blob/main/docs/setup.md) with Docker Compose, or use the [OpenCode server plugin](https://github.com/fwdslsh/fhone/tree/main/packages/opencode-plugin). The Docker gateway stores pairings, profiles, and service credentials in a persistent volume mounted at `/data`. Keep that volume and its backups private.
 
-To use the browser microphone on another device, serve fhone over a private or access-controlled HTTPS origin. Forward the whole origin, including the WebSocket upgrade at `/ws`, and set `ASSISTANT_ORIGIN` to that HTTPS address. The local port defaults to 4174 and can be set with `FHONE_PORT`.
+To use the browser microphone on another device, serve fhone over a private or access-controlled HTTPS origin. Forward the whole origin, including the WebSocket upgrade at `/ws`, and set `ASSISTANT_ORIGIN` to that HTTPS address. The Docker port defaults to 4174 and can be set with `FHONE_PORT`. The plugin installed by desktop or terminal setup listens locally on port 4175.
 
 ## Configure services ahead of time
 
@@ -52,7 +52,7 @@ services:
           create_host_path: false
 ```
 
-Use service addresses that the container can reach and a config file its unprivileged user can read. YAML supplies the defaults for the first run. Use Settings to update a saved profile.
+Use service addresses that the container can reach and a config file its unprivileged user can read. YAML supplies the defaults for the first run. To start with this override, run `./setup.sh docker --preconfigured`. Use Settings to update a saved profile.
 
 ## Service requirements
 
@@ -66,8 +66,9 @@ Use service addresses that the container can reach and a config file its unprivi
 ## Automate setup or package a release
 
 ```sh
-bash setup.command --json
-bash setup.command pair --json
+./setup.sh docker --config /path/to/fhone-setup.json --json
+./setup.sh pair docker --json
+./setup.sh pair opencode --json
 ```
 
 Standard output contains `url`, `code`, `pairUrl`, and `expires` in Unix milliseconds. Status messages go to stderr. Pairing links expire in five minutes. Set `ASSISTANT_ORIGIN` to an address reachable from the device opening the link.

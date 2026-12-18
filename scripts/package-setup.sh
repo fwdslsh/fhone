@@ -12,11 +12,18 @@ root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
 bundle="$stage/fhone-setup"
-mkdir -p "$bundle/docs"
-cp -p "$root/setup.command" "$root/setup.cmd" "$root/compose.yaml" "$bundle/"
+mkdir -p "$bundle/docs" "$bundle/packages/setup" "$bundle/packages/kde"
+cp -p "$root/setup.sh" "$root/setup.cmd" "$root/compose.yaml" "$bundle/"
+cp -p "$root/packages/setup/"*.mjs "$bundle/packages/setup/"
+cp -R "$root/packages/kde/package" "$bundle/packages/kde/"
+plugin="$root/packages/opencode-plugin/dist/fhone-opencode-plugin"
+if [[ -d "$plugin" ]]; then
+  mkdir -p "$bundle/packages/opencode-plugin/dist"
+  cp -R "$plugin" "$bundle/packages/opencode-plugin/dist/"
+fi
 cp -p "$root/LICENSE" "$bundle/"
-cp -p "$root/docs/setup.md" "$bundle/README.md"
-cp -p "$root/docs/deployment.md" "$root/docs/licenses.md" "$bundle/docs/"
+printf '# fhone setup\n\nFollow the [setup guide](docs/setup.md) to start a gateway and pair a device.\n' > "$bundle/README.md"
+cp -p "$root/docs/"{setup,deployment,clients,desktop-testing,licenses}.md "$bundle/docs/"
 if [[ "$image" == --source ]]; then
   git -C "$root" archive HEAD Dockerfile .dockerignore package.json bun.lock tsconfig.json packages/gateway packages/web packages/protocol |
     tar -xf - -C "$bundle"

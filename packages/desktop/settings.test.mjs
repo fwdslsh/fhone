@@ -10,7 +10,7 @@ test('normalizes hosted HTTPS and loopback HTTP gateway origins', () => {
     assert.equal(gatewayOrigin(input), new URL(input).origin);
   }
   for (const input of ['fhone.example.com', 'http://fhone.example.com', 'file:///tmp/app', 'https://u:p@example.com',
-    'https://example.com/other', 'https://example.com/?code=1', 'https://example.com/#setup']) {
+    'https://example.com/other', 'https://example.com/?code=1', 'https://example.com/#pair=1234567890']) {
     assert.throws(() => gatewayOrigin(input));
   }
   assert.equal(matchesOrigin('https://fhone.example.com/settings', 'https://fhone.example.com'), true);

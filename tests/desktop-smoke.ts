@@ -43,6 +43,13 @@ async function launch() {
 try {
   let app = await launch();
   const setup = await app.firstWindow();
+  await setup.getByRole('radio', { name: 'Set up Docker' }).check();
+  await expect(setup.getByLabel('OpenCode URL')).toBeVisible();
+  await expect(setup.getByLabel('Transcription base URL')).toBeVisible();
+  await setup.getByRole('radio', { name: 'Use local OpenCode' }).check();
+  await expect(setup.getByLabel('OpenCode URL')).toBeHidden();
+  await expect(setup.getByRole('button', { name: 'OpenCode install instructions' })).toBeVisible();
+  await setup.getByRole('radio', { name: 'Connect existing' }).check();
   const address = setup.getByLabel('Gateway address');
   const connect = setup.getByRole('button', { name: 'Connect', exact: true });
   await address.fill('http://fhone.example.com');
@@ -57,13 +64,15 @@ try {
   const recovery = await recovered;
   await expect(recovery.getByRole('alert')).toContainText('HTTP 503');
   await recovery.getByLabel('Gateway address').fill(gateway.server.url.origin);
+  const code = store.issueCode().code;
+  await recovery.getByLabel('Pairing code').fill(code);
   const next = app.waitForEvent('window');
   await recovery.getByRole('button', { name: 'Connect', exact: true }).click();
   const page = await next;
   await expect(page.getByRole('heading', { name: 'Pair your device' })).toBeVisible();
   await expect(page.getByLabel('Device name')).toHaveValue('fhone desktop');
   expect(await page.evaluate(() => [typeof Reflect.get(window, 'require'), typeof Reflect.get(window, 'gatewaySetup')])).toEqual(['undefined', 'undefined']);
-  await page.getByLabel('Pairing code').fill(store.issueCode().code);
+  await expect(page.getByLabel('Pairing code')).toHaveValue(code);
   await page.getByRole('button', { name: 'Pair device' }).click();
 
   const voice = page.getByRole('region', { name: 'Voice controls' });
