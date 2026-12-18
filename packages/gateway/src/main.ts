@@ -2,7 +2,7 @@ import { resolve, sep } from 'node:path';
 import { z } from 'zod';
 import {
   commandSchema, decodeAudio, encodeAudio, httpsLink, openCodeInstanceSchema, pairingLink, profileSchema, speechProviderSchema, stream,
-  type Command, type Envelope, type EventPayloads, type EventType, type OpenCodeInstance, type ProviderInfo, type SpeechProviderInput
+  type AgentModel, type Command, type Envelope, type EventPayloads, type EventType, type OpenCodeInstance, type ProviderInfo, type SpeechProviderInput
 } from '@assistant/protocol';
 import type { ServerWebSocket } from 'bun';
 import { configureGateway, defaultProfile, gatewayConfig, instanceConfig, modularDefaults, projectRoute, speechProviderConfig, type Config } from './config';
@@ -113,13 +113,16 @@ export function createGateway(initialConfig: Config, store: Store, options: {
 
   // The OpenCode setup tool uses this first-run operation in-process. Paired
   // devices continue to manage providers and profiles through their own API.
-  function setUpSpeech(connection: SpeechProviderInput, instanceId: string) {
+  function setUpSpeech(connection: SpeechProviderInput, instanceId: string, model?: AgentModel) {
     const id = crypto.randomUUID();
     const applied = store.db.transaction(() => {
       const profile = firstSpeechProfile();
       if (!profile || !canSetUpSpeech(instanceId)) return false;
       store.saveSpeechConnection(id, connection);
-      store.saveProfile('default', { ...profile, voice: { provider: id, voice: connection.voice } });
+      const delegation = model ? { ...profile.delegation, models: {
+        ...profile.delegation.models, [profile.delegation.defaultProject]: model
+      } } : profile.delegation;
+      store.saveProfile('default', { ...profile, delegation, voice: { provider: id, voice: connection.voice } });
       return true;
     }).immediate();
     if (applied) registerSpeechConnection(id, connection);

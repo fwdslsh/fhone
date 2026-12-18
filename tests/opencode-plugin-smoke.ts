@@ -216,10 +216,12 @@ async function finishSetup(upstream: string, instanceId: string, link: string) {
 
   const electron = process.env.FHONE_TEST_ELECTRON;
   if (!electron) {
-    const checked = await call({ action: 'preview', connection: draft });
+    const model = { providerID: 'fixture', id: 'setup-fixture' };
+    const checked = await call({ action: 'preview', connection: draft, model });
     expect(checked.verification).toBeTruthy();
-    expect((await call({ action: 'finish', connection: { ...draft, voice: 'changed' }, verification: checked.verification })).issue).toContain('Test');
-    expect((await call({ action: 'finish', connection: draft, verification: checked.verification })).code).toMatch(/^[0-9A-F]{10}$/);
+    expect((await call({ action: 'finish', connection: { ...draft, voice: 'changed' }, verification: checked.verification, model })).issue).toContain('Test');
+    expect((await call({ action: 'finish', connection: draft, verification: checked.verification })).issue).toContain('Test');
+    expect((await call({ action: 'finish', connection: draft, verification: checked.verification, model })).code).toMatch(/^[0-9A-F]{10}$/);
     return;
   }
 
@@ -227,7 +229,7 @@ async function finishSetup(upstream: string, instanceId: string, link: string) {
   try {
     const setup = await app.firstWindow();
     await expect(setup.getByRole('heading', { name: 'Choose your voice services' })).toBeVisible();
-    await expect(setup.getByRole('button', { name: 'Set up with Docker' })).toBeHidden();
+    await expect(setup.getByRole('button', { name: 'Host fhone with Docker' })).toBeHidden();
     await expect(setup.getByLabel('OpenCode address')).toBeHidden();
     const nextStep = setup.getByRole('button', { name: 'Continue', exact: true });
     await setup.getByLabel('Transcription base URL').fill(endpoint.url);
@@ -395,7 +397,7 @@ async function main() {
   const profile = initial.profiles.find(({ id }) => id === 'default')!.profile;
   await save('/api/profiles/default', {
     ...profile, voice: { provider: voice.id, voice: 'fixture-voice' },
-    delegation: { ...profile.delegation, instanceId: instance.id }
+    delegation: { ...profile.delegation, instanceId: instance.id, models: undefined }
   }, 'PUT');
 
   const socketUrl = new URL('/ws', url);

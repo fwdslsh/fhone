@@ -7,6 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { OpenCode } from '@opencode/client';
 import { Service } from '@opencode/client/service';
 import { openCodeSetup } from './opencode-setup.mjs';
+import { savedOpenCodeKeys } from './opencode-credentials.mjs';
 import { gatewayOrigin } from './settings.mjs';
 
 const localhost = '127.0.0.1';
@@ -14,15 +15,15 @@ const localhost = '127.0.0.1';
 export function managedSpeech(input) {
   if (input?.customSpeech === true) return;
   const token = typeof input?.modelKey === 'string' ? input.modelKey.trim() : '';
-  if (!token || token.length > 1000) throw new Error('Enter your OpenCode Console API key.');
+  if (!token || token.length > 4000) throw new Error('Enter your OpenCode Console API key.');
   const url = 'https://opencode.ai/inference/openai/v1';
   return { stt: { url, model: 'gpt-transcribe', token }, tts: { url, model: 'kokoro-82m', token }, voice: 'af_heart' };
 }
 
-export async function checkManagedModel(running, input, customSpeech) {
+export async function checkManagedModel(running, input, customSpeech, importedProvider) {
   const key = typeof input === 'string' ? input.trim() : '';
-  if (key.length > 1000) return 'Enter a valid API key.';
-  const provider = customSpeech ? 'openai' : 'opencode';
+  if (key.length > 4000) return { issue: 'Enter a valid API key.' };
+  const provider = importedProvider ?? (customSpeech ? 'openai' : 'opencode');
   const options = { signal: AbortSignal.timeout(15_000) };
   if (key) {
     const digest = createHash('sha256').update(`${provider}:${key}`).digest('hex');
@@ -31,15 +32,28 @@ export async function checkManagedModel(running, input, customSpeech) {
         await running.client.integration.connect.key({ integrationID: provider, key }, options);
         running.key = digest;
       } catch {
-        return `Dedicated OpenCode could not connect the ${customSpeech ? 'OpenAI' : 'OpenCode Console'} account. Check the key and try again.`;
+        const account = importedProvider ? 'saved' : customSpeech ? 'OpenAI' : 'OpenCode Console';
+        return { issue: `Dedicated OpenCode could not connect the ${account} account. Check the key and try again.` };
       }
     }
   }
   try {
     const { data } = await running.client.model.default(undefined, options);
-    if (!data) return 'No chat model is available. Connect a model provider and try again.';
+    if (importedProvider) {
+      const { data: providers } = await running.client.provider.list(undefined, options);
+      const matches = (model) => model?.enabled && providers.some(entry =>
+        entry.id === model.providerID && entry.integrationID === importedProvider);
+      let model = data;
+      if (!matches(model)) {
+        const { data: models } = await running.client.model.list({ types: ['chat'] }, options);
+        model = models.find(entry => entry.status === 'active' && matches(entry)) ?? models.find(matches);
+      }
+      if (model) return { model: { providerID: model.providerID, id: model.modelID } };
+      return { issue: 'No chat model is available for the saved key. Choose another key and try again.' };
+    }
+    return data ? {} : { issue: 'No chat model is available. Connect a model provider and try again.' };
   } catch {
-    return 'Dedicated OpenCode could not load its chat model. Try again.';
+    return { issue: 'Dedicated OpenCode could not load its chat model. Try again.' };
   }
 }
 
@@ -195,10 +209,14 @@ export class ManagedOpenCode {
     running.phoneOrigin = origin;
   }
 
-  async checkModel(input, customSpeech) {
+  async savedKeys() {
+    if (this.#current) return savedOpenCodeKeys(this.#current.client);
+  }
+
+  async checkModel(input, customSpeech, importedProvider) {
     const running = this.#current;
-    if (!running) return 'Start dedicated OpenCode first.';
-    return checkManagedModel(running, input, customSpeech);
+    if (!running) return { issue: 'Start dedicated OpenCode first.' };
+    return checkManagedModel(running, input, customSpeech, importedProvider);
   }
 
   stop() {

@@ -9,7 +9,7 @@
   "scripts": {
     "start": "electron .",
     "test": "node --test settings.test.mjs",
-    "build:plugin": "bun --cwd ../.. run package:opencode",
+    "build:plugin": "bun run --cwd ../.. package:opencode",
     "prepare:opencode": "node prepare-opencode.mjs",
     "dist:mac": "npm run build:plugin && npm run prepare:opencode && electron-builder --mac",
     "dist:win": "npm run build:plugin && npm run prepare:opencode && electron-builder --win",
@@ -51,6 +51,7 @@
       "main.mjs",
       "settings.mjs",
       "opencode-setup.mjs",
+      "opencode-credentials.mjs",
       "managed-opencode.mjs",
       "setup.html",
       "setup.css",

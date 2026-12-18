@@ -1,6 +1,6 @@
 # Deploy fhone
 
-Run the [terminal setup launcher](setup.md#terminal) with Docker Compose, or use the [OpenCode server plugin](../packages/opencode-plugin/README.md). The Docker gateway stores pairings, profiles, and service credentials in a persistent volume mounted at `/data`. Keep that volume and its backups private. [Experimental phone access from the desktop](desktop-phone-access.md) covers sharing the gateway started by **Start on this computer**.
+Run the [terminal setup launcher](setup.md#terminal) with Docker Compose, or use the [OpenCode server plugin](../packages/opencode-plugin/README.md). The Docker gateway stores pairings, profiles, and service credentials in a persistent volume mounted at `/data`. Keep that volume and its backups private. For the OpenCode included with the desktop app, see [Experimental phone access](desktop-phone-access.md).
 
 To use the browser microphone on another device, serve fhone over a private or access-controlled HTTPS origin. Forward the whole origin, including the WebSocket upgrade at `/ws`. Set `ASSISTANT_ORIGIN` for Docker or `publicOrigin` for the OpenCode plugin to that HTTPS address. The Docker port defaults to 4174 and can be set with `FHONE_PORT`. The plugin installed by desktop or terminal setup listens locally on port 4175.
 

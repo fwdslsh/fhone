@@ -88,10 +88,10 @@ try {
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(360, 400));
   const nextStep = setup.getByRole('button', { name: 'Continue', exact: true });
   const back = setup.getByRole('button', { name: 'Back', exact: true });
-  const docker = setup.getByRole('button', { name: 'Set up with Docker', exact: true });
+  const docker = setup.getByRole('button', { name: 'Host fhone with Docker', exact: true });
   const existing = setup.getByRole('button', { name: 'Connect to an existing setup', exact: true });
-  await expect(docker).toBeHidden();
-  await setup.getByText('More setup options', { exact: true }).click();
+  await expect(docker).toBeVisible();
+  await expect(setup.locator('details')).toHaveCount(0);
   await docker.click();
   await expect(setup.getByText('Docker denied access.', { exact: false })).toBeVisible();
   await expect(setup.getByLabel('OpenCode URL')).toBeHidden();
@@ -154,8 +154,9 @@ try {
   const recovery = await recovered;
   await expect(recovery.getByRole('alert')).toContainText('HTTP 503');
   const code = store.issueCode().code;
-  await expect(recovery.getByLabel('Pairing code')).toBeHidden();
-  await recovery.getByRole('textbox', { name: 'Pairing link or fhone address', exact: true }).fill(new URL(`/#pair=${code}`, gateway.server.url.origin).href);
+  await expect(recovery.getByLabel('Separate pairing code')).toBeVisible();
+  await recovery.getByRole('textbox', { name: 'Pairing link or fhone address', exact: true }).fill(gateway.server.url.origin);
+  await recovery.getByLabel('Separate pairing code').fill(code);
   const next = app.waitForEvent('window');
   await recovery.getByRole('button', { name: 'Connect', exact: true }).click();
   const page = await next;

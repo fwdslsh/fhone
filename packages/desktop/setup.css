@@ -18,11 +18,11 @@ h1:focus { outline: none; }
 p { margin: 6px 0 0; color: var(--muted); }
 form { display: grid; grid-template-rows: minmax(0, 1fr) auto; min-height: 0; }
 #step-body { overflow: auto; padding-block: 4px 18px; }
-#connection-step, #voice-step, #finish-step, fieldset, #speech { display: grid; gap: 10px; }
+#connection-step, #voice-step, #finish-step, fieldset, #speech, .fields { display: grid; gap: 10px; }
 fieldset { min-inline-size: 0; margin: 0; padding: 12px; border: 1px solid var(--border); border-radius: 9px; }
 fieldset label { font-weight: 620; }
 legend { padding: 0 5px; color: var(--accent); font-weight: 640; }
-label span { color: var(--muted); font-weight: 400; }
+label span, legend span { color: var(--muted); font-weight: 400; }
 .choices { border: 0; padding: 0; }
 .choices button { width: 100%; text-align: left; padding: 12px; border-color: var(--border); background: #202d24; color: inherit; }
 .choices button:hover { border-color: var(--accent); background: #273b2a; }
@@ -33,16 +33,9 @@ label span { color: var(--muted); font-weight: 400; }
 input, select, button { border-radius: 6px; font: inherit; }
 input:not([type=radio], [type=checkbox]), select { min-width: 0; padding: 8px 10px; border: 1px solid var(--border); background: #202d24; color: inherit; }
 input[type=checkbox] { accent-color: var(--accent); }
-details { border: 1px solid var(--border); border-radius: 9px; }
-details summary { padding: 10px 12px; cursor: pointer; font-weight: 620; }
-details summary span { margin-inline-start: 4px; color: var(--muted); font-weight: 400; }
-.extra { padding: 0 12px 12px; }
-.extra button { margin-top: 8px; }
-.choices .extra button { margin-top: 0; }
-.code-entry { display: grid; gap: 5px; }
 #widget-options { margin-top: 10px; }
-#phone-access, #phone-settings { border: 0; padding: 0; }
-#phone-access { padding: 0 12px 12px; }
+#widget-options button { justify-self: start; }
+#phone-settings { border: 0; padding: 0; }
 .wizard-actions { border-top: 1px solid var(--border); padding-block: 12px; }
 .wizard-actions p { margin: 0 0 8px; }
 footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { Plugin } from '@opencode/plugin';
 import { z } from 'zod';
-import { speechProviderSchema, type SpeechProviderInput } from '../../protocol/src/index';
+import { agentModelSchema, speechProviderSchema, type AgentModel, type SpeechProviderInput } from '../../protocol/src/index';
 import type { OpenCodeConfig } from '../../gateway/src/config';
 import type { createGateway } from '../../gateway/src/main';
 import { setupCatalog, setupPreview } from '../../gateway/src/setup-check.mjs';
@@ -10,10 +10,11 @@ import type { Store } from '../../gateway/src/store';
 const connection = speechProviderSchema.extend({ name: speechProviderSchema.shape.name.default('Speech') });
 const endpoint = speechProviderSchema.shape.stt.partial({ model: true });
 const instanceId = z.uuid();
+const model = agentModelSchema.optional();
 export const setupInput = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('catalog'), instanceId, target: z.enum(['stt', 'tts', 'voices']), endpoint }),
-  z.strictObject({ action: z.literal('preview'), instanceId, connection }),
-  z.strictObject({ action: z.literal('finish'), instanceId, connection: connection.optional(), verification: z.uuid().optional() })
+  z.strictObject({ action: z.literal('preview'), instanceId, connection, model }),
+  z.strictObject({ action: z.literal('finish'), instanceId, connection: connection.optional(), verification: z.uuid().optional(), model })
 ]);
 
 type SetupHost = {
@@ -23,7 +24,7 @@ type SetupHost = {
   gateway: Pick<ReturnType<typeof createGateway>, 'initialSpeechState' | 'canSetUpSpeech' | 'setUpSpeech'>;
 };
 
-const digest = (draft: SpeechProviderInput) => createHash('sha256').update(JSON.stringify(draft)).digest('hex');
+const digest = (draft: SpeechProviderInput, model?: AgentModel) => createHash('sha256').update(JSON.stringify([draft, model])).digest('hex');
 
 export function createSetup(host: SetupHost) {
   const { gateway, openCode, store, url } = host;
@@ -44,10 +45,10 @@ export function createSetup(host: SetupHost) {
         signal.throwIfAborted();
         if (setup === 'configure') {
           const verified = input.verification && checks.get(input.verification);
-          if (!verified || verified.expires <= Date.now() || !input.connection || verified.digest !== digest(input.connection)) {
-            return { issue: 'Test the current voice settings before finishing setup.' };
+          if (!verified || verified.expires <= Date.now() || !input.connection || verified.digest !== digest(input.connection, input.model)) {
+            return { issue: 'Test the current model and voice settings before finishing setup.' };
           }
-          if (!gateway.setUpSpeech(input.connection, 'local')) return { issue: 'The profile changed. Reopen setup to continue.' };
+          if (!gateway.setUpSpeech(input.connection, 'local', input.model)) return { issue: 'The profile changed. Reopen setup to continue.' };
           checks.clear();
         }
         // Only the authenticated OpenCode client receives this code. The agent tool never calls this RPC.
@@ -61,7 +62,7 @@ export function createSetup(host: SetupHost) {
       const verification = crypto.randomUUID();
       for (const [key, check] of checks) if (check.expires <= Date.now()) checks.delete(key);
       if (checks.size >= 8) checks.delete(checks.keys().next().value!);
-      checks.set(verification, { digest: digest(input.connection), expires: Date.now() + 300_000 });
+      checks.set(verification, { digest: digest(input.connection, input.model), expires: Date.now() + 300_000 });
       return { ...result, verification };
     }
   };

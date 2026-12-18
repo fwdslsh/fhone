@@ -24,6 +24,15 @@ let verification;
 let tested = false;
 let previewUrl;
 let requirementRequest = 0;
+let savedKeys = [];
+
+function selectedKey() {
+  return savedKeys.find(key => key.id === item('saved-key').value);
+}
+
+function customSpeech() {
+  return selectedKey()?.console === false || item('custom-speech').checked;
+}
 
 function message(id, text) {
   item(id).textContent = text ?? '';
@@ -57,7 +66,8 @@ function updateFields() {
   const voice = step === 'voice';
   const finish = step === 'finish';
   const hosted = installed === 'ready';
-  const custom = item('custom-speech').checked;
+  const saved = selectedKey();
+  const custom = customSpeech();
   const showSpeech = voice && (mode !== 'managed' || custom);
   const phone = finish && mode === 'managed';
   const auth = item('auth').value;
@@ -66,14 +76,14 @@ function updateFields() {
   const number = pages.indexOf(step) + 1;
   item('step-count').textContent = choosing || checking ? `Step ${number}` : `Step ${number} of ${pages.length}`;
   const headings = {
-    start: ['How will you use fhone?', 'Start a new assistant here or connect to one you already use.'],
+    start: ['How will you use fhone?', 'Choose what will run your assistant.'],
     existing: ['What do you already have?', 'Choose the option that matches what you want to connect.'],
     connection: handoff
       ? ['Connect to your OpenCode server', 'Fhone will look for the server that opened this setup.']
       : routes[mode],
-    voice: ['Choose your voice services', mode === 'managed'
-      ? 'Use one OpenCode Console key for chat and speech, or connect your own speech services.'
-      : 'Choose the services that transcribe your speech and read replies aloud.'],
+    voice: mode === 'managed'
+      ? ['Set up your model and voice', 'An OpenCode Console key covers both. You can also connect your own speech services.']
+      : ['Choose your voice services', 'Choose the services that transcribe your speech and read replies aloud.'],
     finish: [hosted ? 'Ready to connect' : 'Test and finish', hosted
       ? 'Fhone is already set up on this gateway. Open the app to start a conversation.'
       : 'Play a short sample and check that your speech services work before finishing.']
@@ -101,14 +111,18 @@ function updateFields() {
 
   active('voice-step', voice);
   active('managed', voice && mode === 'managed', !voice || mode !== 'managed' || busy);
+  active('saved-keys', savedKeys.length > 0);
+  active('manual-key', !saved);
+  active('custom-speech-option', saved?.console !== false);
+  active('saved-key-speech', saved?.console === false);
   active('console-help', !custom);
   active('custom-help', custom);
   item('model-key-label').textContent = custom ? 'OpenAI API key (optional)' : 'OpenCode Console API key';
-  item('model-key').required = !custom;
+  item('model-key').disabled = Boolean(saved);
+  item('model-key').required = !custom && !saved;
   active('speech', showSpeech);
   for (const section of item('speech').querySelectorAll('fieldset')) section.disabled = !showSpeech || busy;
   active('finish-step', finish);
-  active('advanced', phone);
   active('phone-access', phone, !phone || busy);
   active('phone-settings', phone && item('allow-phone').checked);
   active('widget-options', kde && !handoff && (finish || (connection && mode === 'connect')));
@@ -182,6 +196,9 @@ function showRequirements(result) {
   ready = result.ok;
   installed = result.installed;
   needsAddress = result.remote === true;
+  savedKeys = result.savedKeys ?? [];
+  item('saved-key').replaceChildren(new Option('Enter an API key', ''), ...savedKeys.map(key =>
+    new Option(`Use saved ${key.provider} key (${key.source})`, key.id)));
   item('proxy-target').value = result.proxyTarget ?? '';
   message('requirement-status', result.message);
 }
@@ -214,7 +231,9 @@ function endpoint(prefix) {
 
 function draft(mode) {
   return {
-    ...(mode === 'managed' ? { modelKey: item('model-key').value, customSpeech: item('custom-speech').checked } : {}),
+    ...(mode === 'managed' ? {
+      credentialId: selectedKey()?.id, modelKey: selectedKey() ? undefined : item('model-key').value, customSpeech: customSpeech()
+    } : {}),
     opencode: mode === 'docker' ? {
       url: item('opencode-url').value, auth: item('auth').value, username: item('username').value,
       password: item('password').value, token: item('opencode-token').value
@@ -257,7 +276,6 @@ window.gatewaySetup.read().then(({ origin, managed, phoneOrigin, issue, kde: has
   item('origin').value = origin;
   item('allow-phone').checked = Boolean(phoneOrigin);
   item('phone-origin').value = phoneOrigin ?? '';
-  item('advanced').open = Boolean(phoneOrigin);
   if (handoff) {
     mode = 'opencode';
     go('connection');
@@ -354,7 +372,7 @@ function afterConnection() {
 
 function save() {
   const choice = mode === 'connect'
-    ? { mode, origin: item('origin').value, code: item('code-option').open ? item('code').value : '' }
+    ? { mode, origin: item('origin').value, code: item('code').value }
     : { mode, config: installed === 'ready' ? undefined : draft(mode), verification };
   if (mode === 'managed' && item('allow-phone').checked) choice.phoneOrigin = item('phone-origin').value;
   void run(() => window.gatewaySetup.save(choice), mode === 'connect' ? 'Connecting…' : 'Preparing the gateway…');

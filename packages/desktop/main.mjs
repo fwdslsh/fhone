@@ -39,6 +39,8 @@ let promptingLink = false;
 let pendingSetup = setupLink(process.argv);
 let setupInstance;
 let setupConnection;
+let setupKeys;
+let managedPreview;
 
 function show(window) {
   if (window.isMinimized()) window.restore();
@@ -73,6 +75,8 @@ function openSetup(issue = '', instance) {
   setup?.destroy();
   setupInstance = instance;
   setupConnection = undefined;
+  setupKeys = undefined;
+  managedPreview = undefined;
   const parent = assistant?.isVisible() ? assistant : undefined;
   const window = new BrowserWindow({
     parent,
@@ -104,6 +108,8 @@ function openSetup(issue = '', instance) {
       setup = undefined;
       setupInstance = undefined;
       setupConnection = undefined;
+      setupKeys = undefined;
+      managedPreview = undefined;
       if (!settings.managed) void dedicated.stop();
     }
   });
@@ -182,7 +188,7 @@ function openAssistant(pairingLink, enrollmentCode) {
     const origin = settings.origin;
     void startDedicated().then(() => {
       if (quitting || settings.origin !== origin || !settings.managed) return;
-      if (dedicated.origin !== origin) throw new Error('The dedicated gateway address changed. Select Start on this computer in Gateway setup to reconnect.');
+      if (dedicated.origin !== origin) throw new Error('The dedicated gateway address changed. Select OpenCode included with fhone in Gateway setup to reconnect.');
       openAssistant(pairingLink, enrollmentCode);
     }).catch(error => {
       if (!quitting && settings.managed && settings.origin === origin) openSetup(error.message);
@@ -357,13 +363,20 @@ async function start() {
     ensureSetupSender(event);
     const probe = ++setupProbe;
     setupConnection = undefined;
+    setupKeys = undefined;
+    managedPreview = undefined;
     if (mode === 'opencode-remote' && !setupInstance) {
       return { ok: false, remote: true };
     }
     if (mode === 'managed' && !setupInstance) {
       try {
+        const window = setup;
         const connection = await startDedicated();
-        return { ...setupStatus(await connection.status(), 'Dedicated OpenCode is ready on this computer.'), proxyTarget: dedicated.origin };
+        const status = setupStatus(await connection.status(), 'Dedicated OpenCode is ready on this computer.');
+        const keys = status.installed === 'configure' ? await dedicated.savedKeys() : undefined;
+        if (setup !== window || probe !== setupProbe) return;
+        setupKeys = keys;
+        return { ...status, proxyTarget: dedicated.origin, savedKeys: keys?.choices };
       } catch (error) {
         return { ok: false, message: error.message };
       }
@@ -419,12 +432,26 @@ async function start() {
       if (connection) {
         if (action === 'preview') {
           let speech;
+          let model;
+          let consoleKey;
           if (managed) {
-            speech = managedSpeech(input);
-            const issue = await dedicated.checkModel(input?.modelKey, input?.customSpeech === true);
-            if (issue) return { issue };
+            managedPreview = undefined;
+            const imported = input?.credentialId ? await setupKeys?.read(input.credentialId) : undefined;
+            if (input?.credentialId && !imported) return { issue: 'Choose a saved key or enter an API key.' };
+            const customSpeech = input?.customSpeech === true;
+            if (!customSpeech && imported && imported.provider !== 'opencode') return { issue: 'Add your speech services to use this key.' };
+            const modelKey = imported?.key ?? input?.modelKey;
+            speech = managedSpeech({ customSpeech, modelKey });
+            const checked = await dedicated.checkModel(modelKey, customSpeech, imported?.provider);
+            if (checked.issue) return { issue: checked.issue };
+            model = checked.model;
+            if (imported && !customSpeech) consoleKey = modelKey;
           }
-          return await connection.check({ action, connection: speech ?? speechConnection(input) });
+          const result = await connection.check({ action, connection: speech ?? speechConnection(input), model });
+          if (managed && result.verification && setup === window) {
+            managedPreview = { verification: result.verification, credentialId: input?.credentialId, model, consoleKey };
+          }
+          return result;
         }
         if (action === 'catalog') return await connection.check({
           action, target: input?.target,
@@ -461,9 +488,13 @@ async function start() {
       if (dedicatedChoice) await dedicated.checkPhoneAddress(phoneOrigin, net.fetch);
       if (connection) {
         const config = choice.config;
-        const speech = config && ((dedicatedChoice && managedSpeech(config)) || speechConnection(config));
+        const preview = dedicatedChoice && managedPreview?.verification === choice.verification && managedPreview;
+        if (dedicatedChoice && config && (!preview || preview.credentialId !== config.credentialId)) {
+          return 'Test the current model and voice settings before finishing setup.';
+        }
+        const speech = config && ((dedicatedChoice && managedSpeech({ ...config, modelKey: preview.consoleKey ?? config.modelKey })) || speechConnection(config));
         const result = await connection.check({
-          action: 'finish', connection: speech, verification: choice.verification
+          action: 'finish', connection: speech, verification: choice.verification, model: preview?.model
         });
         if (result.issue) return result.issue;
         origin = gatewayOrigin(result.url);

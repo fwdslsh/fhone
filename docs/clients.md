@@ -14,7 +14,7 @@ npm ci
 
 Run `npm run dist:mac` to build a macOS disk image, `npm run dist:win` for a Windows installer, or `npm run dist:linux` for a Linux AppImage. Downloads go in `packages/desktop/dist/`. Each build fetches the pinned native OpenCode binary for its target. For development, run `npm run build:plugin` and `npm run prepare:opencode` before `npm start` to test dedicated setup.
 
-On first launch, choose **Start on this computer** for the bundled OpenCode, or **Connect to an existing setup** to reuse a pairing link, fhone address, or OpenCode installation. Reopen the wizard with **Gateway setup** in the tray menu. Use HTTPS for remote gateways. Local gateways can use HTTP. [Wizard paths](setup-workflow.md)
+On first launch, choose **OpenCode included with fhone**, **Connect to an existing setup**, or **Host fhone with Docker**. Reopen the wizard with **Gateway setup** in the tray menu. Use HTTPS for remote gateways. Local gateways can use HTTP. [Wizard paths](setup-workflow.md)
 
 Click the tray or menu-bar icon to show or hide the app. Closing the window hides it so an active conversation can continue. Select **End conversation** to release the microphone. The tray menu can reload the app, change gateways, toggle **Keep on top**, or quit. Pairings are stored separately for each gateway.
 

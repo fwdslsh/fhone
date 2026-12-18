@@ -14,13 +14,14 @@ const managed = join(appData, 'managed');
 const registration = join(managed, 'state', 'opencode', 'service.json');
 const desktopRequire = createRequire(resolve('packages/desktop/package.json'));
 const key = 'local-fixture-key';
+const externalKey = 'saved-fixture-key';
 const reply = 'The dedicated assistant is working.';
 const speech: string[] = [];
 const provider = Bun.serve({
   hostname: '127.0.0.1', port: 0,
   async fetch(request) {
-    if (request.headers.get('authorization') !== `Bearer ${key}`) return new Response(null, { status: 401 });
     const path = new URL(request.url).pathname;
+    if (request.headers.get('authorization') !== `Bearer ${path === '/chat/completions' ? externalKey : key}`) return new Response(null, { status: 401 });
     if (path === '/audio/transcriptions') return Response.json({ text: 'The fixture heard the voice preview.' });
     if (path === '/audio/speech') {
       speech.push((await request.json() as { input: string }).input);
@@ -89,7 +90,8 @@ async function launch() {
   application = await _electron.launch({
     executablePath: process.env.FHONE_TEST_ELECTRON ?? desktopRequire('electron'),
     args: [resolve('packages/desktop'), '--use-fake-device-for-media-stream', ...httpsArgs],
-    env: { ...process.env, XDG_CONFIG_HOME: temporary, PATH: '/usr/bin:/bin' }
+    env: { ...process.env, XDG_CONFIG_HOME: temporary, XDG_DATA_HOME: join(temporary, 'external-data'),
+      XDG_STATE_HOME: join(temporary, 'external-state'), PATH: '/usr/bin:/bin' }
   });
   return application.firstWindow();
 }
@@ -108,14 +110,18 @@ try {
   const config = join(managed, 'config', 'opencode');
   await mkdir(config, { recursive: true });
   await writeFile(join(config, 'opencode.json'), JSON.stringify({
-    model: 'test/test-model', providers: { test: {
-      package: '@opencode/ai/providers/openai-compatible', settings: { baseURL: provider.url.origin, apiKey: key },
+    model: 'openai/test-model', providers: { openai: {
+      package: '@opencode/ai/providers/openai-compatible', settings: { baseURL: provider.url.origin },
       models: { 'test-model': {} }
     } }
   }));
+  const externalAuth = join(temporary, 'external-data', 'opencode', 'auth.json');
+  const externalContents = JSON.stringify({ openai: { type: 'api', key: externalKey }, anthropic: { type: 'oauth', access: 'ignored' } });
+  await mkdir(join(temporary, 'external-data', 'opencode'), { recursive: true });
+  await writeFile(externalAuth, externalContents, { mode: 0o600 });
   const setup = await launch();
   const nextStep = setup.getByRole('button', { name: 'Continue', exact: true });
-  const startLocal = setup.getByRole('button', { name: 'Start on this computer' });
+  const startLocal = setup.getByRole('button', { name: 'OpenCode included with fhone' });
   await startLocal.click();
   await expect(setup.getByLabel('OpenCode Console API key')).toBeVisible({ timeout: 30_000 });
   await setup.getByRole('button', { name: 'Back', exact: true }).click();
@@ -126,8 +132,14 @@ try {
   const first = await service();
   expect(new URL(first.url).hostname).toBe('127.0.0.1');
   expect((await fetch(new URL('/api/info', first.url))).status).toBe(401);
-  await setup.getByLabel('Use my own speech services').check();
-  await setup.getByLabel('OpenAI API key').fill('fixture-chat-key');
+  const keyChoice = setup.getByLabel('API key', { exact: true });
+  await keyChoice.selectOption({ label: 'Use saved OpenAI key (OpenCode 1)' });
+  await expect(setup.getByLabel('OpenAI API key')).toBeHidden();
+  await expect(setup.getByLabel('Transcription base URL')).toBeVisible();
+  expect(await setup.locator('body').innerHTML()).not.toContain(externalKey);
+  await keyChoice.selectOption({ label: 'Enter an API key' });
+  await expect(setup.getByLabel('OpenCode Console API key')).toBeVisible();
+  await keyChoice.selectOption({ label: 'Use saved OpenAI key (OpenCode 1)' });
   await setup.getByLabel('Transcription base URL').fill(provider.url.origin);
   await setup.getByLabel('Transcription model ID').fill('test-model');
   await setup.getByLabel('Transcription API key').fill(key);
@@ -139,7 +151,6 @@ try {
   await setup.getByRole('button', { name: 'Test and preview' }).click();
   await expect(setup.getByText('Transcription verified.')).toBeVisible();
   await expect(setup.locator('audio')).toHaveAttribute('src', /^blob:/);
-  await setup.getByText('Phone access Experimental').click();
   await expect(setup.getByLabel('Allow phone access')).not.toBeChecked();
   await setup.getByLabel('Allow phone access').check();
   const target = await setup.getByLabel('Local proxy target').inputValue();
@@ -212,6 +223,7 @@ try {
   await expect(reopened.getByRole('button', { name: 'Start conversation' })).toBeEnabled();
   await expect.poll(() => application!.windows().length).toBe(1);
   expect((await fetch(origin)).ok).toBe(true);
+  expect(await readFile(externalAuth, 'utf8')).toBe(externalContents);
   const disable = await fetch(new URL('/api/rpc/fhone/phone', restarted.url), {
     method: 'POST', headers: { 'Content-Type': 'application/json',
       Authorization: `Basic ${Buffer.from(`opencode:${restarted.password}`).toString('base64')}` },
@@ -220,7 +232,7 @@ try {
   expect(disable.ok).toBe(true);
   expect((await handset.reload())?.status()).toBe(403);
   expect((await fetch(origin)).ok).toBe(true);
-  console.log('Verified dedicated startup, local voice, HTTPS phone pairing and microphone, shutdown, restart, and disabling phone access.');
+  console.log('Verified dedicated startup, OpenCode API key reuse, desktop voice, HTTPS phone pairing and microphone, shutdown, restart, and disabling phone access.');
 } finally {
   await phone?.close();
   await application?.close();
