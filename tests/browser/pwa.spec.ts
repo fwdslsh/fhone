@@ -1,0 +1,444 @@
+import { expect, test, type Page } from '@playwright/test';
+
+test('pairs, delegates with text and retains its result on reload', async ({ page, request }, testInfo) => {
+  const task = `Summarize the ${testInfo.project.name} fixture issue`;
+  const issueCode = await request.post('http://localhost:4185/test-pair');
+  const { code } = await issueCode.json() as { code: string };
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: 'Pair your device' })).toBeVisible();
+  await page.getByLabel('Device name').fill('PWA test');
+  await page.getByLabel('Pairing code').fill(code);
+  await page.getByRole('button', { name: 'Pair device' }).click();
+  await expect(page.getByRole('button', { name: 'Start conversation' })).toBeEnabled();
+  await expect(page.getByRole('heading', { name: 'Ready', exact: true })).toHaveCount(0);
+  const voiceDeck = page.getByRole('region', { name: 'Voice controls' });
+  await expect(voiceDeck.getByRole('heading')).toHaveCount(0);
+  if (testInfo.project.name === 'phone') {
+    await expect(voiceDeck.locator('.deck-heading').getByText('Conversation', { exact: true })).toBeVisible();
+    const actions = voiceDeck.locator('.deck-actions');
+    const start = actions.getByRole('button', { name: 'Start conversation' });
+    const history = actions.getByRole('button', { name: 'Browse OpenCode sessions' });
+    const controls = await Promise.all([
+      actions.getByRole('button', { name: 'Settings' }).boundingBox(),
+      actions.getByRole('button', { name: 'Open transcript' }).boundingBox(),
+      ...(await history.count() ? [history.boundingBox()] : []),
+      actions.getByRole('combobox', { name: 'Assistant' }).boundingBox(),
+      start.boundingBox()
+    ]);
+    await expect(start).toHaveText('');
+    const caption = voiceDeck.locator('.scope').getByText('Start conversation', { exact: true });
+    await expect(caption).toBeVisible();
+    expect(await caption.evaluate((element) => element.tagName)).toBe('P');
+    const label = (await caption.boundingBox())!;
+    const deck = await voiceDeck.boundingBox();
+    for (const [index, control] of controls.entries()) {
+      expect(control!.y + control!.height / 2).toBeCloseTo(controls[0]!.y + controls[0]!.height / 2, 0);
+      if (index) expect(control!.x).toBeGreaterThan(controls[index - 1]!.x + controls[index - 1]!.width);
+    }
+    expect(controls[0]!.y).toBeGreaterThan(label.y + label.height);
+    expect(await page.evaluate(() => innerHeight) - deck!.y - deck!.height).toBeGreaterThanOrEqual(16);
+    await expect(voiceDeck.locator('.scope-labels')).toHaveCount(0);
+  } else {
+    await expect(voiceDeck.locator('.deck-heading').getByRole('button', { name: 'Settings' })).toBeVisible();
+    await expect(voiceDeck.locator('.scope-labels')).toBeVisible();
+  }
+  await page.getByRole('button', { name: 'Open transcript', exact: true }).click();
+  await expect(page.getByRole('combobox', { name: 'Assistant', exact: true })).toBeVisible();
+  await expect(page.getByRole('combobox', { name: 'Message mode' })).toHaveCount(0);
+  await page.getByLabel('Message', { exact: true }).fill(`/delegate ${task}`);
+  await page.getByRole('button', { name: 'Send message' }).click();
+  await page.getByRole('button', { name: 'Task history' }).click();
+  const card = page.getByRole('article').filter({ hasText: task });
+  await expect(card.getByText('Completed', { exact: true })).toBeVisible({ timeout: 15000 });
+  await expect(card.getByRole('button', { name: 'Open issue' })).toBeVisible();
+  await page.reload();
+  await page.getByRole('button', { name: 'Open transcript', exact: true }).click();
+  await page.getByRole('button', { name: 'Task history' }).click();
+  await expect(card).toHaveCount(1);
+  await expect(page.getByRole('heading', { name: 'Task history' })).toBeVisible();
+  await expect(card.getByText('Completed', { exact: true })).toBeVisible();
+  await expectNoOuterOverflow(page);
+  await page.setViewportSize({ width: 245, height: 220 });
+  for (const action of ['Back to transcript', 'Back to voice', 'Settings']) {
+    await page.getByRole('button', { name: action, exact: true }).click();
+    await expectNoOuterOverflow(page);
+  }
+  const sections = page.getByRole('navigation', { name: 'Settings sections' });
+  await expect(page.getByLabel('Persona prompt')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Paired devices' })).toHaveCount(0);
+  await sections.getByRole('button', { name: 'Devices' }).click();
+  await expect(page.getByRole('heading', { name: 'Paired devices' })).toBeVisible();
+  const enterFullscreen = page.getByRole('button', { name: 'Full screen', exact: true });
+  if (testInfo.project.name === 'phone') {
+    await enterFullscreen.click();
+    await expect.poll(() => page.evaluate(() => Boolean(document.fullscreenElement))).toBe(true);
+    await page.getByRole('button', { name: 'Exit full screen' }).click();
+    await expect(enterFullscreen).toBeVisible();
+  } else {
+    await expect(enterFullscreen).toHaveCount(0);
+  }
+  await expect(page.getByRole('button', { name: 'Save profile', exact: true })).toHaveCount(0);
+  await expectNoOuterOverflow(page);
+  await expect(page.getByRole('navigation', { name: 'Assistant views' })).toHaveCount(0);
+  await expect(page.getByRole('toolbar')).toHaveCount(0);
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Back to voice', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Voice controls' })).toBeFocused();
+  await page.getByRole('button', { name: 'Open transcript', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Transcript' })).toBeVisible();
+  await expectNoOuterOverflow(page);
+});
+
+test('switches Android call audio without ending the voice session', async ({ page, request }, testInfo) => {
+  test.skip(testInfo.project.name !== 'phone');
+  await page.addInitScript(() => {
+    const inputs = [
+      { kind: 'audioinput', deviceId: 'default', label: 'Default - Speakerphone' },
+      { kind: 'audioinput', deviceId: 'speaker-input', label: 'Speakerphone' },
+      { kind: 'audioinput', deviceId: 'earpiece-input', label: 'Headset earpiece' }
+    ];
+    let context: AudioContext | undefined;
+    const captures: { id?: string; track: MediaStreamTrack }[] = [];
+    Reflect.set(window, 'testCaptures', captures);
+    const AudioContextForFixture = window.AudioContext;
+    const openedAfterCaptures: number[] = [];
+    const gains: GainNode[] = [];
+    Reflect.set(window, 'testOutputOrder', openedAfterCaptures);
+    Reflect.set(window, 'testGains', gains);
+    window.AudioContext = class extends AudioContextForFixture {
+      constructor(options?: AudioContextOptions) {
+        super(options);
+        openedAfterCaptures.push(captures.length);
+      }
+      override createGain() {
+        const gain = super.createGain();
+        gains.push(gain);
+        return gain;
+      }
+    };
+    navigator.mediaDevices.enumerateDevices = async () => inputs as MediaDeviceInfo[];
+    navigator.mediaDevices.getUserMedia = async ({ audio } = {}) => {
+      const device = typeof audio === 'object' ? audio.deviceId : undefined;
+      const id = typeof device === 'object' && !Array.isArray(device) && typeof device.exact === 'string' ? device.exact : undefined;
+      if (id === 'earpiece-input' && Reflect.get(window, 'testRejectEarpiece')) throw Error('Earpiece unavailable');
+      context ??= new AudioContextForFixture();
+      const { stream } = context.createMediaStreamDestination();
+      captures.push({ id, track: stream.getAudioTracks()[0] });
+      return stream;
+    };
+  });
+  const sessionCommands: string[] = [];
+  page.on('websocket', (socket) => socket.on('framesent', ({ payload }) => {
+    if (typeof payload === 'string') sessionCommands.push(JSON.parse(payload).type);
+  }));
+  const { code } = await (await request.post('http://localhost:4185/test-pair')).json();
+  await page.goto('/');
+  await page.getByLabel('Pairing code').fill(code);
+  await page.getByRole('button', { name: 'Pair device' }).click();
+  await page.getByRole('button', { name: 'Start conversation' }).click();
+  await page.getByRole('button', { name: 'Mute microphone' }).click();
+
+  const phoneAudio = page.getByRole('group', { name: 'Phone audio', exact: true });
+  const mode = (name: string) => phoneAudio.getByRole('button', { name, exact: true });
+  const outputLevel = () => page.evaluate(() => Reflect.get(window, 'testGains').at(-1)?.gain.value);
+  await expect(mode('Auto')).toHaveCount(0);
+  for (const name of ['Speaker', 'Earpiece']) {
+    await expect(mode(name)).toHaveAttribute('aria-pressed', 'false');
+    await expect(mode(name)).toHaveText('');
+    await expect(mode(name).locator('svg')).toBeVisible();
+  }
+  await expect.poll(outputLevel).toBe(1);
+  await mode('Speaker').click();
+  await expect(mode('Speaker')).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(outputLevel).toBeCloseTo(0.7, 2);
+  const settings = page.getByRole('button', { name: 'Settings', exact: true });
+  const audioSettings = page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Audio', exact: true });
+  const backToVoice = page.getByRole('button', { name: 'Back to voice', exact: true });
+  await settings.click();
+  await audioSettings.click();
+  const volume = page.getByRole('slider', { name: 'Speaker volume' });
+  await expect(volume).toHaveValue('70');
+  await volume.press('ArrowLeft');
+  await expect(volume).toHaveValue('69');
+  await expect.poll(outputLevel).toBeCloseTo(0.69, 2);
+  expect(await page.evaluate(() => localStorage.getItem('assistant.speaker-volume'))).toBe('69');
+  await backToVoice.click();
+  await page.evaluate(() => Reflect.set(window, 'testRejectEarpiece', true));
+  await mode('Earpiece').click();
+  await expect(page.getByRole('alert')).toContainText('Could not switch phone audio');
+  await expect(mode('Speaker')).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('button', { name: 'Dismiss error' }).click();
+  await page.evaluate(() => Reflect.set(window, 'testRejectEarpiece', false));
+  await mode('Earpiece').click();
+  await expect(mode('Earpiece')).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(outputLevel).toBeCloseTo(1, 2);
+
+  const captures = await page.evaluate(() => (Reflect.get(window, 'testCaptures') as { id?: string; track: MediaStreamTrack }[])
+    .map(({ id, track }) => ({ id, state: track.readyState, enabled: track.enabled })));
+  expect(captures).toEqual([
+    { id: undefined, state: 'ended', enabled: false },
+    { id: 'speaker-input', state: 'ended', enabled: false },
+    { id: 'earpiece-input', state: 'live', enabled: false }
+  ]);
+  expect(await page.evaluate(() => Reflect.get(window, 'testOutputOrder'))).toEqual([1]);
+  expect(sessionCommands.filter((type) => type.startsWith('session.'))).toEqual(['session.start']);
+  for (const width of [320, 245]) {
+    await page.setViewportSize({ width, height: 640 });
+    await expectNoOuterOverflow(page);
+    await expect(mode('Earpiece')).toBeInViewport({ ratio: 1 });
+    await expect(page.getByRole('combobox', { name: 'Assistant', exact: true })).toBeInViewport({ ratio: 1 });
+    await expect(page.locator('.deck-footer .deck-actions').getByRole('button', { name: 'End conversation' })).toBeInViewport({ ratio: 1 });
+    await expect(page.getByRole('button', { name: 'Unmute microphone', exact: true })).toBeInViewport({ ratio: 1 });
+  }
+  await settings.click();
+  await audioSettings.click();
+  await expect(page.getByRole('combobox', { name: 'Phone audio route' })).toHaveValue('earpiece-input');
+  await expect(volume).toHaveValue('69');
+  await backToVoice.click();
+  await page.getByRole('button', { name: 'End conversation', exact: true }).click();
+});
+
+test('serves installable PWA assets and only caches static resources', async ({ page, request }) => {
+  await page.goto('/');
+  const manifest = await (await request.get('/manifest.webmanifest')).json();
+  await expect(page).toHaveTitle('fhone by fwdslsh');
+  expect(manifest).toMatchObject({ id: '/', start_url: '/', name: 'fhone by fwdslsh', short_name: 'fhone' });
+  expect(manifest.display).toBe('fullscreen');
+  expect(manifest.theme_color).toBe('#1d261f');
+  expect(manifest.background_color).toBe(manifest.theme_color);
+  await expect(page.locator('meta[name="theme-color"][media="(prefers-color-scheme: dark)"]'))
+    .toHaveAttribute('content', manifest.theme_color);
+  expect(manifest.icons.map((icon: { sizes: string }) => icon.sizes)).toEqual(['192x192', '512x512']);
+  await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
+  await page.reload();
+  const { paths, display } = await page.evaluate(async () => {
+    await fetch('/icon-192.png');
+    await fetch('/api/bootstrap');
+    const paths = (await Promise.all((await caches.keys()).map(async (key) =>
+      (await (await caches.open(key)).keys()).map((request) => new URL(request.url).pathname)
+    ))).flat();
+    const cache = await caches.open('assistant-static-v2');
+    await cache.put('/manifest.webmanifest', new Response('{"display":"standalone"}'));
+    const { display } = await (await fetch('/manifest.webmanifest')).json();
+    await cache.delete('/manifest.webmanifest');
+    return { paths, display };
+  });
+  expect(display).toBe('fullscreen');
+  expect(paths).toContain('/icon-192.png');
+  expect(paths.every((path) => !path.startsWith('/api/'))).toBe(true);
+});
+
+async function expectNoOuterOverflow(page: Page) {
+  const overflow = await page.evaluate(() => ({
+    horizontal: document.documentElement.scrollWidth > innerWidth,
+    vertical: document.documentElement.scrollHeight > innerHeight
+  }));
+  expect(overflow).toEqual({ horizontal: false, vertical: false });
+}
+
+test('uses OpenCode profiles across reload, handoff, and session history at widget width', async ({ browser, page, request }, testInfo) => {
+  const compactProfile = `Compact check ${testInfo.project.name}`;
+  await page.setViewportSize({ width: 290, height: 300 });
+  const { code } = await (await request.post('http://localhost:4185/test-pair')).json() as { code: string };
+  await page.goto('/');
+  await page.getByLabel('Pairing code').fill(code);
+  await page.getByRole('button', { name: 'Pair device' }).click();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const sections = page.getByRole('navigation', { name: 'Settings sections' });
+  const openSettings = (name: string) => sections.getByRole('button', { name, exact: true }).click();
+  await openSettings('Audio');
+  await page.getByRole('combobox', { name: 'Voice provider', exact: true }).selectOption('lab-fixture');
+  await expect(page.locator('#transcriptionModel option[value="audio/stt-alternate"]')).toHaveCount(1);
+  await page.getByLabel('Transcription model', { exact: true }).fill('audio/stt-alternate');
+  await openSettings('OpenCode');
+  await page.getByRole('button', { name: 'Add OpenCode instance' }).click();
+  await page.getByLabel('Instance name', { exact: true }).fill('Other OpenCode');
+  const { url } = await (await request.get('http://localhost:4185/test-opencode-url')).json() as { url: string };
+  await page.getByLabel('OpenCode URL').fill(url);
+  await page.getByRole('button', { name: 'Connect instance' }).click();
+  await expect(page.getByLabel('OpenCode instance', { exact: false }).locator('option:checked')).toHaveText('Other OpenCode');
+  await page.getByLabel('Working directory', { exact: true }).fill('/srv/other');
+  await page.getByLabel('Agent ID', { exact: true }).fill('other');
+  await openSettings('Profile');
+  const profile = page.getByRole('region', { name: 'Profile' });
+  const voice = profile.getByLabel('Voice ID', { exact: true });
+  await voice.fill('af_custom');
+  await page.getByLabel('Name', { exact: true }).fill(compactProfile);
+  await page.getByLabel('Persona prompt').fill('Use a conversational tone.');
+  await page.getByRole('button', { name: 'Save as new', exact: true }).click();
+  await expect(page.getByText('Profile saved.', { exact: true })).toBeVisible();
+  await page.getByLabel('Name', { exact: true }).fill('Shared instance');
+  await page.getByLabel('Persona prompt').fill('Give short, plain answers.');
+  await voice.fill('af_shared');
+  await page.getByRole('button', { name: 'Save as new', exact: true }).click();
+  await expect(page.getByRole('combobox', { name: 'Active profile' }).locator('option:checked')).toHaveText('Shared instance');
+  await expect(voice).toHaveValue('af_shared');
+  await voice.fill('  af_updated  ');
+  await voice.press('Enter');
+  await expect(voice).toHaveValue('af_updated');
+  await expectNoOuterOverflow(page);
+  await page.reload();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await expect(voice).toHaveValue('af_updated');
+  await expect(profile.getByLabel('Persona prompt')).toHaveValue('Give short, plain answers.');
+  await page.getByRole('combobox', { name: 'Active profile' }).selectOption({ label: compactProfile });
+  await expect(voice).toHaveValue('af_custom');
+  await expect(profile.getByLabel('Persona prompt')).toHaveValue('Use a conversational tone.');
+  await openSettings('OpenCode');
+  await expect(page.getByLabel('Agent ID', { exact: true })).toHaveValue('other');
+  await expect(page.getByLabel('Working directory', { exact: true })).toHaveValue('/srv/other');
+  await expect(page.getByLabel('OpenCode instance', { exact: false }).locator('option:checked')).toHaveText('Other OpenCode');
+  await openSettings('Audio');
+  await expect(page.getByLabel('Transcription model', { exact: true })).toHaveValue('audio/stt-alternate');
+  await page.getByRole('button', { name: 'Back to voice', exact: true }).click();
+  const assistant = page.getByRole('combobox', { name: 'Assistant', exact: true });
+  await expect(assistant.locator('option:checked')).toHaveText(compactProfile);
+  await assistant.selectOption('default');
+  await page.getByRole('button', { name: 'Open transcript', exact: true }).click();
+  await expect(assistant).toHaveValue('default');
+  await page.getByLabel('Message', { exact: true }).fill('Check the default assistant');
+  await page.getByRole('button', { name: 'Send message' }).click();
+  await expect(page.getByText('You said: Check the default assistant', { exact: true })).toBeVisible();
+  await assistant.selectOption({ label: compactProfile });
+  await page.getByLabel('Message', { exact: true }).fill('Ask for permission');
+  await page.getByRole('button', { name: 'Send message' }).click();
+  await expect(page.getByRole('button', { name: 'Allow once' })).toBeVisible();
+  await page.getByRole('button', { name: 'Allow once' }).click();
+  await expect(page.getByText('other: once', { exact: true })).toBeVisible();
+  await assistant.selectOption({ label: 'Shared instance' });
+  await page.getByLabel('Message', { exact: true }).fill('Which persona is active?');
+  await page.getByRole('button', { name: 'Send message' }).click();
+  await expect(page.getByText('other: Give short, plain answers.', { exact: true })).toBeVisible();
+
+  const receivingDevice = await browser.newPage({ viewport: { width: 340, height: 330 } });
+  try {
+    await receivingDevice.addInitScript(() => {
+      navigator.mediaDevices.getUserMedia = async () => new AudioContext().createMediaStreamDestination().stream;
+    });
+    const pairing = await (await request.post('http://localhost:4185/test-pair')).json();
+    await receivingDevice.goto('http://localhost:4184/');
+    await receivingDevice.getByLabel('Pairing code').fill(pairing.code);
+    await receivingDevice.getByRole('button', { name: 'Pair device' }).click();
+    const receivingAssistant = receivingDevice.getByRole('combobox', { name: 'Assistant', exact: true });
+    await expect(receivingDevice.getByRole('button', { name: 'Start conversation', exact: true })).toBeVisible();
+    await receivingAssistant.selectOption({ label: compactProfile });
+    await receivingDevice.getByRole('button', { name: 'Open transcript', exact: true }).click();
+    await receivingDevice.getByLabel('Message', { exact: true }).fill('Say this on the second device');
+    await receivingDevice.getByRole('button', { name: 'Send message' }).click();
+    await expect(receivingDevice.getByText('other: Say this on the second device', { exact: true })).toBeVisible();
+    await expect(page.getByText('other: Say this on the second device', { exact: true })).toHaveCount(0);
+    await receivingAssistant.selectOption({ label: 'Shared instance' });
+    await receivingDevice.getByRole('button', { name: 'Back to voice' }).click();
+    await receivingDevice.getByRole('button', { name: 'Take over' }).click();
+    await expect(receivingDevice.getByRole('button', { name: 'End conversation', exact: true })).toBeVisible();
+    await expect(receivingAssistant.locator('option:checked')).toHaveText('Shared instance');
+    await receivingDevice.getByRole('button', { name: 'Open transcript', exact: true }).click();
+    await expect(receivingDevice.getByText('other: Give short, plain answers.', { exact: true })).toBeVisible();
+  } finally { await receivingDevice.close(); }
+
+  await page.getByRole('button', { name: 'Browse OpenCode sessions' }).click();
+  const sessions = page.getByRole('dialog', { name: 'OpenCode sessions' });
+  await expect(sessions.getByRole('combobox', { name: 'OpenCode instance' }).locator('option:checked')).toHaveText('Other OpenCode');
+  await sessions.getByRole('button', { name: new RegExp(`Ask for permission ${compactProfile}`) }).click();
+  await expect(sessions).toBeHidden();
+  await expect(page.getByRole('region', { name: 'Voice controls' })).toBeFocused();
+  await page.getByRole('button', { name: 'Open transcript', exact: true }).click();
+  await expect(assistant.locator('option:checked')).toHaveText(compactProfile);
+  await expect(page.getByText('other: once', { exact: true })).toBeVisible();
+  await expect(page.getByText('other: Give short, plain answers.', { exact: true })).toHaveCount(0);
+  await page.getByLabel('Message', { exact: true }).fill('Which persona is active?');
+  await page.getByRole('button', { name: 'Send message' }).click();
+  await expect(page.getByText('other: Use a conversational tone.', { exact: true })).toBeVisible();
+  await expect(page.getByText('other: once', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Browse OpenCode sessions' }).click();
+  await sessions.getByRole('button', { name: 'New conversation' }).click();
+  await expect(page.getByText('other: once', { exact: true })).toHaveCount(0);
+  await expectNoOuterOverflow(page);
+});
+
+test('walks a browser from a setup link into its first OpenCode conversation', async ({ page, request }) => {
+  const { code } = await (await request.post('http://localhost:4185/test-pair')).json();
+  const { url } = await (await request.get('http://localhost:4185/test-opencode-url')).json();
+  await page.goto(`/#setup=${code}`);
+  await expect(page.getByRole('heading', { name: 'Pair this browser' })).toBeVisible();
+  await expect(page).toHaveURL(/\/#setup$/);
+  await expect(page.getByLabel('Pairing code')).toHaveCount(0);
+  expect(await page.evaluate(() => localStorage.getItem('assistant.device-token'))).toBeNull();
+  await page.getByRole('button', { name: 'Pair this browser' }).click();
+  await expect(page.getByRole('heading', { name: 'Connect OpenCode' })).toBeVisible();
+
+  const token = await page.evaluate(() => localStorage.getItem('assistant.device-token'));
+  const headers = { authorization: `Bearer ${token}` };
+  const original = await (await request.get('/api/profiles/default', { headers })).json();
+  try {
+    const addServer = page.getByRole('button', { name: 'Add another server' });
+    if (await addServer.isVisible()) await addServer.click();
+    await page.getByLabel('OpenCode URL').fill(url);
+    await page.getByRole('button', { name: 'Connect instance' }).click();
+    await expect(page.getByRole('heading', { name: 'Connect voice services' })).toBeVisible();
+    const addSpeech = page.getByRole('button', { name: 'Add another connection' });
+    if (await addSpeech.isVisible()) await addSpeech.click();
+    await page.getByLabel('Transcription base URL').fill('http://localhost:4185/v1');
+    await page.getByLabel('Transcription model ID').fill('audio/stt');
+    await page.getByLabel('Speech base URL').fill('http://localhost:4185/v1');
+    await page.getByLabel('Speech model ID').fill('audio/tts');
+    await page.getByLabel('Default voice ID').fill('af_heart');
+    await page.getByRole('button', { name: 'Add speech connection' }).click();
+    await expect(page.getByRole('heading', { name: 'fhone is ready' })).toBeVisible();
+    await page.getByRole('button', { name: 'Get a pairing code' }).click();
+    await expect(page.locator('.setup-code code')).toHaveText(/^[0-9A-F]{10}$/);
+    expect(await page.locator('.setup-code code').textContent()).not.toBe(code);
+    expect((await request.post('/api/pair', { data: { code, name: 'Trying the same setup link twice' } })).status()).toBe(401);
+    await page.getByRole('button', { name: 'Open fhone' }).click();
+    await expect(page).toHaveURL(/\/$/);
+    await page.getByRole('button', { name: 'Open transcript' }).click();
+    await page.getByLabel('Message', { exact: true }).fill('Say hello after setup');
+    await page.getByRole('button', { name: 'Send message' }).click();
+    await expect(page.getByText('other: Say hello after setup', { exact: true })).toBeVisible();
+  } finally {
+    const restore = await request.put('/api/profiles/default', { headers, data: original });
+    expect(restore.ok()).toBe(true);
+  }
+});
+
+test('shares a one-time pairing link without signing out an already paired browser', async ({ page, browser, request }, testInfo) => {
+  const { code, url } = await (await request.post('http://localhost:4185/test-invite')).json();
+  const pairEndpoint = new URL('/api/pair', url).href;
+  const paired = await request.post(pairEndpoint, { data: { code, name: 'Inviting device' } });
+  expect(paired.status()).toBe(201);
+  const { token } = await paired.json() as { token: string };
+  await page.addInitScript((deviceToken) => {
+    if (!localStorage.getItem('assistant.device-token')) localStorage.setItem('assistant.device-token', deviceToken);
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: async (value: string) => sessionStorage.setItem('test.pairing-link', value) }
+    });
+  }, token);
+  await page.goto(url);
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Devices' }).click();
+  await page.getByRole('button', { name: 'Generate pairing code' }).click();
+  await page.getByRole('button', { name: 'Copy pairing link' }).click();
+  await expect(page.getByRole('button', { name: 'Link copied' })).toBeVisible();
+  const invite = (await page.locator('.setup-code code').innerText()).trim();
+  const link = new URL((await page.evaluate(() => sessionStorage.getItem('test.pairing-link')))!);
+  expect(link.hash).toBe(`#pair=${invite}`);
+
+  await page.goto(link.href);
+  await expect(page).toHaveURL(`${link.origin}/`);
+  expect(await page.evaluate(() => localStorage.getItem('assistant.device-token'))).toBe(token);
+  await expect(page.getByRole('heading', { name: 'Pair your device' })).toHaveCount(0);
+
+  const receiver = await browser.newPage({ viewport: testInfo.project.use.viewport, isMobile: testInfo.project.use.isMobile });
+  try {
+    await receiver.goto(link.href);
+    await expect(receiver).toHaveURL(`${link.origin}/`);
+    await expect(receiver.getByLabel('Pairing code')).toHaveValue(invite);
+    expect(await receiver.evaluate(() => localStorage.getItem('assistant.device-token'))).toBeNull();
+    await receiver.getByRole('button', { name: 'Pair device' }).click();
+    await expect(receiver.getByRole('button', { name: 'Start conversation' })).toBeEnabled();
+    const repeated = await request.post(pairEndpoint, { data: { code: invite, name: 'Used link' } });
+    expect(repeated.status()).toBe(401);
+  } finally {
+    await receiver.close();
+  }
+});

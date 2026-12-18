@@ -1,0 +1,14 @@
+services:
+  converse:
+    environment:
+      ASSISTANT_CONFIG: /config/converse.yaml
+    env_file:
+      - path: "${FHONE_SECRETS:-.env.converse}"
+        required: false
+    volumes:
+      - type: bind
+        source: "${FHONE_CONFIG:?Set FHONE_CONFIG to the setup configuration file}"
+        target: /config/converse.yaml
+        read_only: true
+        bind:
+          create_host_path: false

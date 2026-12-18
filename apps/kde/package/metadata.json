@@ -1,0 +1,14 @@
+{
+  "KPackageStructure": "Plasma/Applet",
+  "X-Plasma-API-Minimum-Version": "6.0",
+  "KPlugin": {
+    "Id": "dev.fwdslsh.portableassistant",
+    "Name": "fhone",
+    "Description": "Open your fhone gateway from the Plasma desktop or panel",
+    "Icon": "audio-input-microphone",
+    "License": "MIT",
+    "Category": "Utilities",
+    "Version": "0.3.3",
+    "Website": "https://fwdslsh.dev/"
+  }
+}

@@ -1,0 +1,13 @@
+# Test the fhone desktop client
+
+Run this checklist on macOS and Windows. Have a hosted fhone gateway, a paired browser or device to issue a code, and a microphone and speakers or headset ready.
+
+1. [ ] **Build and install.** Run `npm ci` in `apps/desktop`, then run `npm run dist:mac` on macOS or `npm run dist:win` on Windows. Install from `apps/desktop/dist/` and launch fhone. On macOS, check signing and any Gatekeeper prompt. On Windows, check the installer and any SmartScreen prompt.
+2. [ ] **Connect and pair.** Enter your gateway address. Get a pairing code from **Settings → Devices** on a paired device, then enter it in fhone. Right-click the tray icon, choose **Quit fhone**, and relaunch. Confirm the app opens without asking for another code.
+3. [ ] **Check the tray controls.** Click the menu-bar or tray icon to show and hide the window. Confirm it opens fully on screen and the window’s close button hides it. Right-click the icon and toggle **Keep on top**. Switch to another app to confirm the pin works.
+4. [ ] **Check audio and permissions.** Start a conversation, allow microphone access, and ask for a longer reply. Confirm you can hear it on your speakers or headset. Speak over the reply and confirm playback stops. Disable microphone access in your system privacy settings, confirm fhone reports the problem, then re-enable it and repeat the voice check.
+5. [ ] **Hide during a reply.** Hide the window while a reply is playing, then reopen it. Confirm playback continued while hidden and the same conversation is open. Briefly sleep and wake the computer, then verify you can continue the conversation.
+6. [ ] **Reopen from history.** Switch assistants, open session history with the clock button, and select the earlier conversation. Confirm fhone returns to Voice with the original assistant. Open Transcript and check that the earlier messages are present.
+7. [ ] **End and quit.** Start a conversation, then choose **End conversation** and check that the microphone is released. Right-click the tray icon and choose **Quit fhone**. Confirm the tray icon disappears.
+
+If a step fails, record the step number, OS version, app version, and what happened.

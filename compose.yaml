@@ -1,0 +1,15 @@
+services:
+  converse:
+    build: .
+    image: "${FHONE_IMAGE:-fhone:local}"
+    init: true
+    ports:
+      - "127.0.0.1:${FHONE_PORT:-4174}:4174"
+    environment:
+      ASSISTANT_ORIGIN: "${ASSISTANT_ORIGIN:-}"
+    volumes:
+      - converse-data:/data
+    restart: unless-stopped
+
+volumes:
+  converse-data:

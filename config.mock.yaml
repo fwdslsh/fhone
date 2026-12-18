@@ -1,0 +1,10 @@
+voice:
+  default: mock
+  providers:
+    mock: { type: mock }
+agents:
+  fixture: { type: mock, delayMs: 450 }
+projects:
+  demo: { adapter: fixture, directory: /work, agent: mock }
+session:
+  silenceTimeoutSeconds: 120

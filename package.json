@@ -1,0 +1,29 @@
+{
+  "name": "fhone",
+  "private": true,
+  "type": "module",
+  "workspaces": ["apps/web", "apps/gateway", "packages/protocol"],
+  "scripts": {
+    "build": "bun run --cwd apps/web build",
+    "package:opencode": "bun run build && bun scripts/package-opencode.ts",
+    "start": "bun apps/gateway/src/main.ts",
+    "check": "bun scripts/check-boundaries.ts && tsc --noEmit && bun run --cwd apps/web check",
+    "test": "bun test tests/gateway.test.ts",
+    "test:browser": "playwright test"
+  },
+  "overrides": {
+    "cross-spawn": "7.1.2",
+    "glob": "15.0.8",
+    "minimatch": "11.0.18",
+    "tar": "8.1.9"
+  },
+  "devDependencies": {
+    "@opencode/client": "2.2.6",
+    "@opencode/plugin": "2.2.6",
+    "@playwright/test": "1.65.1",
+    "bun-types": "1.4.2",
+    "onnxruntime-web": "1.24.3",
+    "typescript": "6.0.3",
+    "zod": "4.6.7"
+  }
+}

@@ -1,0 +1,14 @@
+.git
+**/node_modules
+**/dist
+data
+.env*
+config.local.yaml
+playwright-report
+test-results
+.playwright
+*.sqlite*
+*.db
+*.log
+*.tgz
+*.zip

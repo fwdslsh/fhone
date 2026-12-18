@@ -1,0 +1,57 @@
+{
+  "name": "fhone-desktop",
+  "version": "1.0.1",
+  "private": true,
+  "description": "Menu-bar and system-tray client for a hosted fhone gateway",
+  "license": "MIT",
+  "type": "module",
+  "main": "main.mjs",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test settings.test.mjs",
+    "dist:mac": "electron-builder --mac",
+    "dist:win": "electron-builder --win"
+  },
+  "devDependencies": {
+    "electron": "45.7.0",
+    "electron-builder": "26.18.0"
+  },
+  "overrides": {
+    "tar": "8.1.9"
+  },
+  "build": {
+    "appId": "dev.fwdslsh.converse.desktop",
+    "productName": "fhone",
+    "extraResources": [{ "from": "../../LICENSE", "to": "LICENSE" }],
+    "files": [
+      "main.mjs",
+      "settings.mjs",
+      "setup.html",
+      "setup.css",
+      "setup.js",
+      "setup-preload.cjs",
+      "assets/"
+    ],
+    "mac": {
+      "category": "public.app-category.productivity",
+      "icon": "../../apps/web/public/icon-512.png",
+      "target": ["dmg"],
+      "hardenedRuntime": true,
+      "entitlements": "entitlements.mac.plist",
+      "entitlementsInherit": "entitlements.mac.plist",
+      "extendInfo": {
+        "LSUIElement": true,
+        "NSMicrophoneUsageDescription": "fhone uses the microphone when you start a voice conversation."
+      }
+    },
+    "win": {
+      "icon": "../../apps/web/public/icon-512.png",
+      "target": ["nsis"]
+    },
+    "nsis": {
+      "shortcutName": "fhone",
+      "createDesktopShortcut": false
+    },
+    "publish": null
+  }
+}

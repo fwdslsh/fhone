@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; form-action 'none'; base-uri 'none'">
+  <title>Connect fhone</title>
+  <link rel="stylesheet" href="setup.css">
+  <script src="setup.js" defer></script>
+</head>
+<body>
+  <main>
+    <h1>Connect fhone</h1>
+    <p>Enter the address of your fhone server. Open Settings → Devices on a paired device to get a pairing code.</p>
+    <form>
+      <label for="origin">Gateway address</label>
+      <input id="origin" type="url" placeholder="https://fhone.example.com" autocomplete="url" spellcheck="false" required>
+      <p id="error" role="alert" hidden></p>
+      <button type="submit" disabled>Connect</button>
+    </form>
+  </main>
+</body>
+</html>

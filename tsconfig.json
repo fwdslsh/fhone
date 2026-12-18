@@ -1,0 +1,7 @@
+{
+  "compilerOptions": {
+    "target":"ES2024","module":"ESNext","moduleResolution":"bundler","strict":true,
+    "verbatimModuleSyntax":true,"noEmit":true,"skipLibCheck":true,"types":["bun-types"]
+  },
+  "include":["apps/gateway/**/*.ts","apps/opencode-plugin/src/**/*.ts","packages/**/*.ts","scripts/**/*.ts","tests/**/*.ts","playwright.config.ts"]
+}

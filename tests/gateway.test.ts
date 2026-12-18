@@ -1,0 +1,680 @@
+import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { createGateway } from '../apps/gateway/src/main';
+import { loadConfig, standaloneConfig, type Config } from '../apps/gateway/src/config';
+import { Store } from '../apps/gateway/src/store';
+import { openVad } from '../apps/gateway/src/providers/audio';
+import { encodeAudio, stream, type OpenCodeSessionHistory, type OpenCodeSessionPage } from '../packages/protocol/src/index';
+import { TestSocket } from './socket';
+import { openCodeFixture } from './opencode-fixture';
+
+let directory: string;
+let dbPath: string;
+let store: Store;
+let gateway: ReturnType<typeof createGateway>;
+let config: Config;
+const webRoot = 'apps/web/dist';
+const sockets: TestSocket[] = [];
+const connect = (token: string, lastSeq = 0, instanceId?: string) => {
+  const socket = new TestSocket(gateway.server.url, token, lastSeq, instanceId);
+  sockets.push(socket);
+  return socket;
+};
+const pair = (name = 'Browser') => store.pair(store.issueCode().code, name)!;
+const post = (path: string, json: unknown, token?: string) => fetch(new URL(path, gateway.server.url), {
+  method: 'POST', body: JSON.stringify(json),
+  headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) }
+});
+
+test('configures a fresh gateway with OpenCode and separate speech endpoints and restores them after restart', async () => {
+  const native = openCodeFixture('standalone');
+  const providerCalls: string[] = [];
+  const speech = Bun.serve({
+    hostname: '127.0.0.1', port: 0,
+    async fetch(req) {
+      const path = new URL(req.url).pathname;
+      const transcription = path.startsWith('/listen/');
+      const key = transcription ? 'fixture-listen-key' : 'fixture-speak-key';
+      if (req.headers.get('authorization') !== `Bearer ${key}`) return new Response(null, { status: 401 });
+      providerCalls.push(path);
+      if (path.endsWith('/models')) return Response.json({ data: [{ id: transcription ? 'fixture-stt' : 'audio/tts-hq' }] });
+      if (path === '/speak/audio/speech') {
+        const body = await req.json() as { model: string; voice: string };
+        expect(body).toMatchObject({ model: 'audio/tts-hq', voice: 'fixture-voice' });
+        return new Response(new Uint8Array([80, 10, 80, 10]));
+      }
+      return new Response(null, { status: 404 });
+    }
+  });
+  const restart = async () => {
+    await gateway.close();
+    store = new Store(dbPath);
+    gateway = createGateway(standaloneConfig(), store, { hostname: '127.0.0.1', port: 0, webRoot });
+  };
+  try {
+    // Start with the schema and state a new container would have.
+    await gateway.close();
+    dbPath = join(directory, 'fresh.sqlite');
+    store = new Store(dbPath);
+    gateway = createGateway(standaloneConfig(), store, { hostname: '127.0.0.1', port: 0, webRoot });
+    const { token } = pair();
+    const headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json' };
+    const bootstrap = () => fetch(new URL('/api/bootstrap', gateway.server.url), { headers }).then((entry) => entry.json());
+    expect(await bootstrap()).toMatchObject({ providers: [], instances: [], projects: ['default'] });
+    const registration = await post('/api/opencode-instances', { name: 'Native', url: native.server.url.href, auth: { type: 'none' } }, token);
+    expect(registration.status).toBe(201);
+    const instance = await registration.json() as { id: string };
+    const credentials = {
+      name: 'Office speech',
+      stt: { url: new URL('/listen', speech.url).href, model: 'fixture-stt', token: 'fixture-listen-key' },
+      tts: { url: new URL('/speak', speech.url).href, model: 'audio/tts-hq', token: 'fixture-speak-key' },
+      voice: 'fixture-voice'
+    };
+    expect((await post('/api/voice-providers', credentials)).status).toBe(401);
+    const response = await post('/api/voice-providers', credentials, token);
+    expect(response.status).toBe(201);
+    const provider = await response.json() as { id: string; name: string };
+    expect(provider.name).toBe('Office speech');
+    expect(JSON.stringify(provider)).not.toContain('fixture-speak-key');
+    const profile = store.profile('default')!;
+    const saved = await fetch(new URL('/api/profiles/default', gateway.server.url), { method: 'PUT', headers, body: JSON.stringify({
+      ...profile, voice: { ...profile.voice, provider: provider.id },
+      delegation: { ...profile.delegation, instanceId: instance.id }
+    }) });
+    expect(saved.status).toBe(200);
+    await restart();
+    const current = await bootstrap();
+    expect(current).toMatchObject({ providers: [{ id: provider.id, name: 'Office speech' }], instances: [{ id: instance.id }] });
+    expect(JSON.stringify(current)).not.toContain('fixture-listen-key');
+    const catalog = await fetch(new URL(`/api/speech-models?provider=${provider.id}`, gateway.server.url), { headers });
+    expect(catalog.ok).toBe(true);
+    expect(providerCalls).toContain('/listen/models');
+    expect(providerCalls).toContain('/speak/models');
+    const client = connect(token);
+    await client.wait('replay.ready');
+    client.send({ type: 'session.start', audio: true });
+    await client.wait('session.started');
+    const pcm = Promise.withResolvers<ArrayBuffer>();
+    client.onAudio = pcm.resolve;
+    client.send({ type: 'input.text', text: 'Hello fhone' });
+    await client.wait('transcript.final', (entry) => entry.payload.text === 'standalone: Hello fhone');
+    expect((await pcm.promise).byteLength).toBeGreaterThan(0);
+    expect(providerCalls).toContain('/speak/audio/speech');
+  } finally {
+    await gateway.sessions.close('test ended');
+    await Promise.all([native.server.stop(true), speech.stop(true)]);
+  }
+});
+
+beforeEach(async () => {
+  config = await loadConfig('config.mock.yaml');
+  directory = mkdtempSync(join(tmpdir(), 'assistant-tests-'));
+  dbPath = join(directory, 'assistant.sqlite');
+  store = new Store(dbPath);
+  gateway = createGateway(config, store, { hostname: '127.0.0.1', port: 0, webRoot });
+});
+afterEach(async () => {
+  for (const socket of sockets.splice(0)) socket.close();
+  await gateway.close();
+  rmSync(directory, { force: true, recursive: true });
+});
+
+test('pairs once, rejects a foreign origin, validates profile references, and revokes a device', async () => {
+  const { code } = store.issueCode();
+  const request = { code, name: 'Test device' };
+  const first = await post('/api/pair', request);
+  const { id, token } = await first.json() as { id: string; token: string };
+  expect(first.status).toBe(201);
+  expect((await post('/api/pair', request)).status).toBe(401);
+  const cross = await fetch(new URL('/ws', gateway.server.url), { headers: { origin: 'https://invalid.example' } });
+  expect(cross.status).toBe(403);
+  const profile = store.profile('default')!;
+  const invalid = { ...profile, voice: { provider: 'missing', voice: 'default' }, delegation: { ...profile.delegation, defaultProject: 'missing' } };
+  const error = await post('/api/profiles', invalid, token);
+  expect(error.status).toBe(422);
+  expect((await error.json() as { issues: string[] }).issues).toHaveLength(2);
+  expect((await post('/api/profiles', { ...profile, token: 'illegal' }, token)).status).toBe(400);
+  const live = connect(token);
+  await live.wait('replay.ready');
+  const closed = Promise.withResolvers<number>();
+  live.socket.onclose = (event) => closed.resolve(event.code);
+  const revoked = await fetch(new URL(`/api/devices/${id}`, gateway.server.url), {
+    method: 'DELETE', headers: { authorization: `Bearer ${token}` }
+  });
+  expect(revoked.ok).toBe(true);
+  expect(await closed.promise).toBe(4003);
+  const attempted = connect(token);
+  const denied = Promise.withResolvers<number>();
+  attempted.socket.onclose = (event) => denied.resolve(event.code);
+  expect(await denied.promise).toBe(4003);
+});
+
+test('runs three tasks alongside typed conversation and replays results once after a restart', async () => {
+  const device = pair();
+  const socket = connect(device.token);
+  await socket.wait('replay.ready');
+  socket.send({ type: 'session.start', audio: false });
+  await socket.wait('session.started');
+  socket.send({ type: 'input.text', text: '/delegate First issue' });
+  socket.send({ type: 'task.delegate', request: 'Second issue', requestId: 'b' });
+  socket.send({ type: 'task.delegate', request: 'Third issue', requestId: 'c' });
+  socket.send({ type: 'task.delegate', request: 'Third issue', requestId: 'c' });
+  await socket.wait('task.created', (event) => event.payload.request === 'First issue');
+  await socket.wait('task.created', (event) => event.payload.request === 'Third issue');
+  socket.send({ type: 'input.text', text: 'Unrelated question' });
+  await socket.wait('transcript.final', (event) => event.payload.text === 'You said: Unrelated question');
+  expect(store.tasks()).toHaveLength(3);
+  const cursor = Math.max(...socket.events.map((event) => event.seq));
+  const instance = store.instanceId;
+  socket.close();
+  await gateway.close();
+  store = new Store(dbPath);
+  gateway = createGateway(config, store, { hostname: '127.0.0.1', port: 0, webRoot });
+  const replayed = connect(device.token, cursor, instance);
+  await replayed.wait('replay.ready');
+  const results = await Promise.all(['First issue', 'Second issue', 'Third issue'].map((request) =>
+    replayed.wait('task.completed', (event) => event.payload.request === request)));
+  expect(new Set(results.map((entry) => entry.taskId)).size).toBe(3);
+  expect(replayed.events.filter((entry) => entry.type === 'task.completed')).toHaveLength(3);
+  expect(results.every((entry) => entry.seq > cursor)).toBe(true);
+  const taskId = results[0].taskId!;
+  replayed.send({ type: 'action.open', taskId, url: 'https://unrelated.example/' });
+  await replayed.wait('error');
+  const url = results[0].payload.result!.links[0];
+  replayed.send({ type: 'action.open', taskId, url });
+  expect((await replayed.wait('action.requested')).payload.url).toBe(url);
+});
+
+test('requires explicit takeover and keeps an approval pending after ambiguous input', async () => {
+  const desktop = connect(pair('Desktop').token);
+  await desktop.wait('replay.ready');
+  desktop.send({ type: 'session.start', audio: false });
+  await desktop.wait('session.started');
+  desktop.send({ type: 'input.text', text: '/delegate Task with approval' });
+  const pending = (await desktop.wait('task.approval')).payload;
+  desktop.send({ type: 'input.text', text: 'Maybe yes' });
+  await desktop.wait('transcript.final', (event) => event.payload.text === 'You said: Maybe yes');
+  expect(store.task(pending.id)?.approvals).toEqual(pending.approvals);
+  const phone = connect(pair('Phone').token);
+  await phone.wait('replay.ready');
+  phone.send({ type: 'session.start', audio: true });
+  await phone.wait('error', (event) => event.payload.code === 'session.busy');
+  phone.send({ type: 'session.start', audio: true, takeover: true });
+  await desktop.wait('session.ended', (event) => event.payload.reason === 'takeover');
+  await phone.wait('session.started', (event) => event.payload.audio);
+  phone.send({ type: 'approval.answer', taskId: pending.id, approvalId: pending.approvals[0].id, reply: 'yes' });
+  await phone.wait('task.completed', (event) => event.taskId === pending.id);
+});
+
+test('streams mock audio and delegates from the microphone PCM path', async () => {
+  const socket = connect(pair().token);
+  await socket.wait('replay.ready');
+  socket.send({ type: 'session.start', audio: true });
+  await socket.wait('session.started');
+  const output = Promise.withResolvers<ArrayBuffer>();
+  socket.onAudio = output.resolve;
+  for (let index = 0; index < 3; index++) socket.socket.send(encodeAudio(stream.input, new Int16Array(320).fill(5000)));
+  for (let index = 0; index < 5; index++) socket.socket.send(encodeAudio(stream.input, new Int16Array(320)));
+  await socket.wait('speech.started');
+  expect((await socket.wait('task.completed')).payload.request).toContain('scripted microphone');
+  expect((await output.promise).byteLength).toBeGreaterThan(1);
+});
+
+test('keeps sending a voice reply when Bun queues an audio frame under backpressure', async () => {
+  await gateway.close();
+  store = new Store(dbPath);
+  let queuedAudio = false;
+  const serve = Bun.serve.bind(Bun);
+  const instrument = spyOn(Bun, 'serve').mockImplementation((options) => {
+    const websocket = 'websocket' in options ? options.websocket : undefined;
+    if (websocket) {
+      const open = websocket.open;
+      websocket.open = (ws) => {
+        const send = ws.send.bind(ws);
+        ws.send = (data, compress) => {
+          const sent = send(data, compress);
+          if (!queuedAudio && sent > 0 && data instanceof ArrayBuffer) {
+            queuedAudio = true;
+            return -1;
+          }
+          return sent;
+        };
+        open?.(ws);
+      };
+    }
+    return serve(options);
+  });
+  try {
+    gateway = createGateway(config, store, { hostname: '127.0.0.1', port: 0, webRoot });
+  } finally {
+    instrument.mockRestore();
+  }
+  const socket = connect(pair().token);
+  await socket.wait('replay.ready');
+  socket.send({ type: 'session.start', audio: true });
+  const session = await socket.wait('session.started');
+  socket.send({ type: 'input.text', text: 'First voice reply' });
+  await socket.wait('assistant.speaking', (event) => !event.payload.speaking);
+  expect(queuedAudio).toBe(true);
+  socket.send({ type: 'input.text', text: 'Another voice reply' });
+  const reply = await socket.wait('transcript.final', (event) => event.payload.text === 'You said: Another voice reply');
+  expect(reply.conversationId).toBe(session.conversationId);
+});
+
+test('runs the bundled Silero model under Bun', async () => {
+  const detect = await openVad();
+  expect(await detect(new Int16Array(512))).toBeLessThan(0.1);
+}, 15_000);
+
+test('rejects OpenCode 1.x before calling its session APIs', async () => {
+  const seen: string[] = [];
+  const remote = Bun.serve({
+    hostname: '127.0.0.1', port: 0,
+    fetch(request) {
+      const path = new URL(request.url).pathname;
+      seen.push(path);
+      return Response.json({ version: '1.18.25', pid: 1, urls: [], paths: { tmp: '/tmp' } });
+    }
+  });
+  const { OpenCodeAgent } = await import('../apps/gateway/src/agents/opencode');
+  const agent = new OpenCodeAgent('old', { type: 'opencode', url: remote.url.href, username: 'opencode' });
+  try {
+    await expect(agent.listAgents('/work')).rejects.toThrow('OpenCode 2.x required');
+    expect(seen).toEqual(['/api/info']);
+  } finally {
+    agent.close();
+    await remote.stop(true);
+  }
+});
+
+test('preserves a Guardian credential’s available permission decisions', async () => {
+  const { GuardianAgent } = await import('../apps/gateway/src/agents/guardian');
+  const { server, calls } = await guardianFixture();
+  const agent = new GuardianAgent('guardian', { type: 'guardian', url: new URL('/mcp', server.url).href, token: 'fixture-only' });
+  const task = {
+    id: 'guardian-fixture', project: 'fixture', agent: 'guardian', adapter: 'guardian', directory: '/work',
+    request: 'Check an issue', requestKey: 'guardian-1', status: 'starting' as const, approvals: [],
+    createdAt: Date.now(), updatedAt: Date.now(), remoteId: undefined as string | undefined, promptId: undefined as string | undefined
+  };
+  try {
+    await agent.start({ task, attach(remoteId, promptId) { task.remoteId = remoteId; task.promptId = promptId; } });
+    const result = await agent.snapshot(task);
+    expect(result.status).toBe('awaiting');
+    expect(result.approvals[0].decisions).toEqual(['no']);
+    await expect(agent.answer(task, 'permission-1', 'yes')).rejects.toThrow('does not allow');
+    await agent.answer(task, 'permission-1', 'no');
+    expect(calls.filter(({ name }) => name === 'fhold.interaction.respond')).toEqual([{
+      name: 'fhold.interaction.respond', args: { interaction: 'permission-1', decision: 'reject' }
+    }]);
+  } finally {
+    agent.close();
+    await server.stop(true);
+  }
+});
+
+async function guardianFixture() {
+  const calls: { name: string; args: unknown }[] = [];
+  const server = Bun.serve({
+    hostname: '127.0.0.1', port: 0,
+    async fetch(request) {
+      if (request.headers.get('authorization') !== 'Bearer fixture-only') return new Response(null, { status: 401 });
+      if (request.method !== 'POST') return new Response(null, { status: 405 });
+      const rpc = await request.json() as { id?: string | number; method: string; params?: { name: string; arguments: unknown } };
+      if (rpc.id === undefined) return new Response(null, { status: 202 });
+      const run = { status: 'running', session: 'session-1', job: 'job-1' };
+      const outputs: Record<string, object> = {
+        'fhold.agent.run': run,
+        'fhold.job.get': { ...run, status: 'input_required', interactions: [{ kind: 'permission', handle: 'permission-1', permission: 'test permission', patterns: ['resource'], allowedDecisions: ['reject'] }] },
+        'fhold.interaction.respond': { accepted: true, kind: 'permission' }
+      };
+      const name = rpc.params?.name ?? '';
+      if (rpc.method === 'tools/call') calls.push({ name, args: rpc.params?.arguments });
+      const result = rpc.method === 'initialize' ? { protocolVersion: '2025-11-25', capabilities: { tools: {} }, serverInfo: { name: 'Guardian fixture', version: '1' } }
+        : rpc.method === 'tools/list' ? { tools: Object.keys(outputs).map((name) => ({ name, inputSchema: { type: 'object' } })) }
+        : { content: [], structuredContent: outputs[name] };
+      return Response.json({ jsonrpc: '2.0', id: rpc.id, result });
+    }
+  });
+  return { server, calls };
+}
+
+test('keeps a lab outage visible and requires explicit opt-in to cloud', async () => {
+  const native = openCodeFixture('april');
+  const remote = Bun.serve({
+    hostname: '127.0.0.1', port: 0,
+    fetch: () => new Response('maintenance', { status: 503 })
+  });
+  await gateway.close();
+  store = new Store(dbPath);
+  const endpoint = { url: remote.url.href, model: 'voice' };
+  config.agents.april = { type: 'opencode', url: native.server.url.href, username: 'opencode' };
+  const profile = store.profile('default')!;
+  config.projects[profile.delegation.defaultProject].adapter = 'april';
+  config.voice.providers.lab = {
+    type: 'modular', stt: endpoint, tts: endpoint, voices: ['local'], endSilenceMs: 480, minSpeechMs: 160
+  };
+  config.voice.providers.cloud = { type: 'gpt-live', model: 'unused', apiKey: 'unused', classifier: endpoint, voices: ['marin'] };
+  store.saveProfile('default', { ...profile, voice: { provider: 'lab', voice: 'default' } });
+  store.saveProfile('cloud', { ...profile, voice: { provider: 'cloud', voice: 'default' } });
+  gateway = createGateway(config, store, { hostname: '127.0.0.1', port: 0, webRoot });
+  try {
+    const client = connect(pair().token);
+    await client.wait('replay.ready');
+    client.send({ type: 'session.start', audio: false, profileId: 'cloud' });
+    expect((await client.wait('error')).payload.message).toInclude('explicitly');
+    client.send({ type: 'session.start', audio: true });
+    expect((await client.wait('session.started')).payload.provider.location).toBe('lab');
+    client.send({ type: 'input.text', text: 'Synthetic test' });
+    await client.wait('transcript.final', (event) => event.payload.text === 'april: Synthetic test');
+    const unavailable = await client.wait('provider.status', (event) => !event.payload.available);
+    expect(unavailable.payload.provider).toBe('lab');
+    expect(unavailable.payload.message).toInclude('503');
+    expect(client.events.filter((event) => event.type === 'session.started')).toHaveLength(1);
+  } finally {
+    await gateway.sessions.close('test ended');
+    await Promise.all([remote.stop(true), native.server.stop(true)]);
+  }
+}, 15_000);
+
+test('routes profiles to distinct OpenCode instances and keeps one native session for text and microphone', async () => {
+  const april = openCodeFixture('april');
+  const second = openCodeFixture('second', `Basic ${btoa('demo:fixture-secret')}`);
+  await gateway.close();
+  store = new Store(dbPath);
+  const endpoint = { url: april.server.url.href, model: 'unused' };
+  config.agents.april = { type: 'opencode', url: april.server.url.href, username: 'opencode' };
+  const profile = store.profile('default')!;
+  const project = profile.delegation.defaultProject;
+  config.projects[project] = { adapter: 'april', agent: 'april', directory: '/april', model: { providerID: 'lab', id: 'fixture' } };
+  config.voice.providers.lab = {
+    type: 'modular', stt: endpoint, tts: endpoint, voices: ['local'],
+    voicesByModel: { 'audio/tts-hq': ['bf_isabella'] }, endSilenceMs: 480, minSpeechMs: 160
+  };
+  const direct = { ...profile, voice: { provider: 'lab', voice: 'default' } };
+  store.saveProfile('default', direct);
+  gateway = createGateway(config, store, { hostname: '127.0.0.1', port: 0, webRoot });
+
+  try {
+    const { token } = pair();
+    const registration = await post('/api/opencode-instances', {
+      name: 'Second', url: second.server.url.href, auth: { type: 'basic', username: 'demo', password: 'fixture-secret' }
+    }, token);
+    expect(registration.status).toBe(201);
+    const published = await registration.text();
+    expect(published).not.toContain('fixture-secret');
+    const { id } = JSON.parse(published);
+    const invalid = await post('/api/profiles', { ...direct, delegation: { ...direct.delegation, instanceId: 'unknown' } }, token);
+    expect(invalid.status).toBe(422);
+    const other = await post('/api/profiles', { ...direct, name: 'Second Profile',
+      voice: { ...direct.voice, voice: 'af_sarah' },
+      persona: { ...direct.persona, style: 'Answer in plain language' }, delegation: {
+      ...direct.delegation, instanceId: id, directory: '/other', agents: { [project]: 'second' }
+    } }, token);
+    expect(other.status).toBe(201);
+    const secondProfile = (await other.json() as { id: string }).id;
+
+    // Reload persistent registrations and profiles before making the first conversation.
+    await gateway.close();
+    store = new Store(dbPath);
+    gateway = createGateway(config, store, { hostname: '127.0.0.1', port: 0, webRoot });
+    const bootstrap = await fetch(new URL('/api/bootstrap', gateway.server.url), { headers: { authorization: `Bearer ${token}` } });
+    expect(await bootstrap.text()).not.toContain('fixture-secret');
+    const client = connect(token);
+    await client.wait('replay.ready');
+    client.send({ type: 'session.start', audio: false });
+    const first = await client.wait('session.started');
+    const instruction = april.instructions.get(first.payload.nativeSessionId!);
+    expect(instruction).toContain('Speak directly to the person');
+    expect(instruction).toContain('When asked who you can talk to, describe connected assistants');
+    expect(instruction).toContain('Warm and concise');
+    client.send({ type: 'input.text', text: 'Ask the fhold agent to explain something.' });
+    await client.wait('transcript.final', (entry) => entry.payload.text === 'april: Ask the fhold agent to explain something.');
+    client.send({ type: 'input.text', text: 'Wait until interrupted' });
+    await client.wait('transcript.final', (entry) => entry.payload.text === 'Wait until interrupted');
+    client.send({ type: 'input.interrupt' });
+    await client.wait('assistant.interrupted');
+    client.send({ type: 'input.text', text: 'Ask for permission' });
+    const approval = await client.wait('conversation.approvals', (entry) => entry.payload.approvals.length > 0);
+    expect(april.interruptions).toEqual([first.payload.nativeSessionId!]);
+    client.send({ type: 'conversation.approval.answer', approvalId: approval.payload.approvals[0].id, reply: 'yes' });
+    await client.wait('transcript.final', (entry) => entry.payload.text === 'april: once');
+    expect(april.decisions).toEqual(['once']);
+    store.saveProfile('default', { ...direct, delegation: { ...direct.delegation, instanceId: id } });
+    client.send({ type: 'session.start', audio: true });
+    const upgraded = await client.wait('session.started', (entry) => entry.payload.audio, 10_000);
+    expect(upgraded.payload.nativeSessionId).toBe(first.payload.nativeSessionId);
+    expect(april.sessions.size).toBe(1);
+    expect(april.instructions.size).toBe(1);
+    expect(april.prompts.every((item) => item.sessionID === first.payload.nativeSessionId && item.delivery === 'steer')).toBe(true);
+    expect(second.prompts).toHaveLength(0);
+    expect(store.tasks()).toHaveLength(0);
+
+    const firstPcm = Promise.withResolvers<ArrayBuffer>();
+    client.onAudio = firstPcm.resolve;
+    client.send({ type: 'input.text', text: 'Stream a reply' });
+    await client.wait('transcript.partial', (entry) => entry.payload.text.trim() === april.firstSentence);
+    expect((await firstPcm.promise).byteLength).toBeGreaterThan(1);
+    expect(april.speech.map(({ input }) => input)).toEqual([april.firstSentence]);
+    expect(april.sessions.get(first.payload.nativeSessionId!)?.pending).toBeDefined();
+    expect(client.events.some((entry) => entry.type === 'transcript.final' && entry.payload.text === april.fullReply)).toBe(false);
+    const saved = await fetch(new URL('/api/profiles/default', gateway.server.url), {
+      method: 'PUT', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ ...store.profile('default')!, voice: {
+        provider: 'lab', voice: 'default', models: { speechModel: 'audio/tts-hq' }
+      }, persona: { ...direct.persona, style: 'Friendly and matter-of-fact' } })
+    });
+    expect(saved.status).toBe(200);
+    april.finishReply(first.payload.nativeSessionId!);
+    await client.wait('transcript.final', (entry) => entry.payload.text === april.fullReply);
+    await client.wait('conversation.working', (entry) =>
+      !entry.payload.working && entry.seq > client.events.find((event) => event.type === 'transcript.final' && event.payload.text === april.fullReply)!.seq);
+    expect(april.speech.map(({ input }) => input)).toEqual([april.firstSentence, 'Here is the last sentence.']);
+    client.send({ type: 'input.text', text: 'Only internal notes' });
+    const unusableReply = await client.wait('provider.status', (event) =>
+      event.payload.message?.startsWith('OpenCode did not return a conversational reply.') ?? false);
+    expect(unusableReply.payload.available).toBe(true);
+    expect(april.speech.map(({ model, voice }) => [model, voice])).toEqual([['unused', 'local'], ['unused', 'local']]);
+    client.send({ type: 'input.text', text: 'What agents can you talk to?' });
+    const next = await client.wait('transcript.final', (entry) => entry.payload.text === 'april: What agents can you talk to?');
+    await client.wait('conversation.working', (entry) => !entry.payload.working && entry.seq > next.seq);
+    expect(next.conversationId).toBe(first.conversationId);
+    expect(april.speech.at(-1)).toMatchObject({ voice: 'bf_isabella', model: 'audio/tts-hq' });
+    expect(april.instructions.get(first.payload.nativeSessionId!)).toContain('Friendly and matter-of-fact');
+    expect(client.events.some((event) => (event.type === 'transcript.final' || event.type === 'transcript.partial') &&
+      event.payload.text.includes(april.notes))).toBe(false);
+
+    const confirmationPcm = Promise.withResolvers<ArrayBuffer>();
+    client.onAudio = confirmationPcm.resolve;
+    client.send({ type: 'input.text', text: 'Check the fixture' });
+    const confirmation = await client.wait('transcript.final', (entry) => entry.payload.text === 'I’m on it.');
+    expect((await confirmationPcm.promise).byteLength).toBeGreaterThan(1);
+    expect(april.sessions.get(first.payload.nativeSessionId!)?.pending?.text).toBe('Check the fixture');
+    expect(april.speech.at(-1)).toMatchObject({ input: 'I’m on it.', voice: 'bf_isabella', model: 'audio/tts-hq' });
+
+    const secondDevice = pair('Other assistant');
+    const parallel = connect(secondDevice.token);
+    expect((await parallel.wait('replay.ready')).payload.busyProfiles).toEqual(['default']);
+    parallel.send({ type: 'session.start', audio: false, takeover: true, profileId: secondProfile });
+    await parallel.wait('error', (entry) => entry.payload.code === 'session.start_failed');
+    parallel.send({ type: 'session.start', audio: false, profileId: secondProfile });
+    const parallelStart = await parallel.wait('session.started', (entry) => entry.payload.deviceId === secondDevice.id);
+    parallel.send({ type: 'input.text', text: 'Parallel conversation' });
+    await parallel.wait('transcript.final', (entry) => entry.payload.text === 'second: Parallel conversation');
+
+    const widgetDevice = pair('KDE widget');
+    const widget = connect(widgetDevice.token);
+    expect((await widget.wait('replay.ready')).payload.busyProfiles).toEqual(['default', secondProfile]);
+    const handoffPcm = Promise.withResolvers<ArrayBuffer>();
+    widget.onAudio = handoffPcm.resolve;
+    widget.send({ type: 'session.start', audio: true, takeover: true, profileId: 'default' });
+    const moved = await widget.wait('session.started', (entry) => entry.payload.handoff === true);
+    await client.wait('session.ended', (entry) => entry.payload.reason === 'takeover' && entry.conversationId === confirmation.conversationId);
+    expect(moved.conversationId).toBe(confirmation.conversationId);
+    expect(moved.payload).toMatchObject({ deviceId: widgetDevice.id, profileId: 'default', nativeSession: { instanceId: 'april', id: first.payload.nativeSessionId } });
+    expect(store.staleConversations()).toEqual([
+      { id: moved.conversationId!, device: widgetDevice.id },
+      { id: parallelStart.conversationId!, device: secondDevice.id }
+    ]);
+    await widget.wait('conversation.working', (entry) => entry.seq > moved.seq && entry.payload.working);
+    april.finishReply(first.payload.nativeSessionId!, april.workSummary);
+    const summary = await widget.wait('transcript.final', (entry) => entry.payload.text === april.workSummary);
+    await widget.wait('conversation.working', (entry) => !entry.payload.working && entry.seq > summary.seq);
+    expect((await handoffPcm.promise).byteLength).toBeGreaterThan(1);
+    expect(summary.seq).toBeGreaterThan(confirmation.seq);
+    expect(summary.conversationId).toBe(confirmation.conversationId);
+    expect(april.speech.filter(({ input }) => input === 'I’m on it.')).toHaveLength(1);
+    expect(april.speech.at(-1)?.input).toBe(april.workSummary);
+    expect(april.interruptions).toEqual([first.payload.nativeSessionId!]);
+    expect(april.sessions.size).toBe(1);
+    expect(second.sessions.size).toBe(1);
+    parallel.send({ type: 'input.text', text: 'Still connected' });
+    const parallelReply = await parallel.wait('transcript.final', (entry) => entry.payload.text === 'second: Still connected');
+    expect(parallelReply.conversationId).toBe(parallelStart.conversationId);
+    parallel.send({ type: 'session.end' });
+    await client.wait('session.ended', (entry) => entry.payload.profileId === secondProfile);
+    parallel.close();
+
+    client.send({ type: 'session.start', audio: true, takeover: true });
+    await client.wait('session.started', (entry) => entry.seq > summary.seq && entry.payload.handoff === true);
+    widget.close();
+    client.send({ type: 'session.start', audio: false, profileId: secondProfile });
+    const switched = await client.wait('session.started', (entry) => entry.conversationId !== first.conversationId);
+    client.send({ type: 'input.text', text: 'Hello second server' });
+    await client.wait('transcript.final', (entry) => entry.payload.text === 'second: Hello second server');
+    const target = second.sessions.get(switched.payload.nativeSessionId!)!;
+    expect(target).toMatchObject({ agent: 'second', location: { directory: '/other' } });
+    expect(target.model).toBeUndefined();
+    expect(april.prompts).toHaveLength(7);
+    client.send({ type: 'task.delegate', profileId: secondProfile, request: 'Background read', requestId: 'background' });
+    const background = await client.wait('task.completed', (entry) => entry.payload.request === 'Background read');
+    expect(background.payload.result?.detail).toBe('second: Background read');
+    expect(second.prompts.at(-1)).toMatchObject({ text: 'Background read', delivery: 'queue' });
+
+    const nativeId = first.payload.nativeSessionId!;
+    const sameIdOnSecond = { ...april.sessions.get(nativeId)!, title: 'External session', metadata: undefined, messages: [
+      { type: 'assistant', id: 'msg_reply', content: [{ type: 'text', text: 'External reply' }] },
+      { type: 'user', id: 'msg_external', text: 'External message' }
+    ] };
+    second.sessions.set(nativeId, sameIdOnSecond);
+    for (let i = 0; i < 25; i++) second.sessions.set(`ses_page_${i}`, { ...sameIdOnSecond, id: `ses_page_${i}` });
+    const list = (path: string) => fetch(new URL(path, gateway.server.url), { headers: { authorization: `Bearer ${token}` } });
+    const aprilPath = '/api/opencode-instances/april/sessions';
+    const secondPath = `/api/opencode-instances/${id}/sessions`;
+    expect((await fetch(new URL(aprilPath, gateway.server.url))).status).toBe(401);
+    const otherFirstPage = await (await list(secondPath)).json() as OpenCodeSessionPage;
+    expect(otherFirstPage.sessions).toHaveLength(25);
+    const otherNextPage = await (await list(`${secondPath}?cursor=${otherFirstPage.next}`)).json() as OpenCodeSessionPage;
+    expect(otherNextPage.sessions).toHaveLength(4);
+
+    // Earlier versions stored only the local conversation ID and the native metadata marker.
+    store.db.run('DELETE FROM opencode_session_profiles WHERE instance = ? AND session = ?', ['april', nativeId]);
+    client.close();
+    await gateway.close();
+    store = new Store(dbPath);
+    gateway = createGateway(config, store, { hostname: '127.0.0.1', port: 0, webRoot });
+    const aprilSessions = await (await list(aprilPath)).json() as OpenCodeSessionPage;
+    expect(aprilSessions.sessions).toMatchObject([{ id: nativeId, profileId: 'default' }]);
+    const history = await (await list(`${aprilPath}/${nativeId}`)).json() as OpenCodeSessionHistory;
+    expect(history.lines).toContainEqual(expect.objectContaining({ speaker: 'assistant', text: april.workSummary }));
+    expect(history.lines).toContainEqual(expect.objectContaining({ speaker: 'user', text: 'Check the fixture' }));
+    expect(JSON.stringify(history)).not.toContain(april.notes);
+    expect(JSON.stringify(history)).not.toContain('Start <reply>');
+    const imported = await (await list(`${secondPath}/${nativeId}`)).json() as OpenCodeSessionHistory;
+    expect(imported.session.profileId).toBeUndefined();
+    expect(imported.lines.map((line) => line.text)).toEqual(['External message', 'External reply']);
+
+    const resumed = connect(token);
+    await resumed.wait('replay.ready');
+    resumed.send({ type: 'session.start', audio: true, profileId: secondProfile, resume: { instanceId: 'april', id: nativeId } });
+    const resumedApril = await resumed.wait('session.started', (entry) => entry.seq > background.seq);
+    expect(resumedApril.payload).toMatchObject({ profileId: 'default', nativeSession: { id: nativeId, instanceId: 'april' } });
+    resumed.send({ type: 'input.text', text: 'Which persona is active?' });
+    const aprilReply = await resumed.wait('transcript.final', (entry) => entry.seq > resumedApril.seq &&
+      entry.payload.text === 'april: Friendly and matter-of-fact');
+    await resumed.wait('conversation.working', (entry) => entry.seq > aprilReply.seq && !entry.payload.working);
+    expect(april.speech.at(-1)).toMatchObject({ voice: 'bf_isabella', model: 'audio/tts-hq' });
+    expect(april.sessions.size).toBe(1);
+    expect(april.prompts.at(-1)?.sessionID).toBe(nativeId);
+    resumed.send({ type: 'session.start', audio: true, profileId: secondProfile, resume: { instanceId: id, id: nativeId } });
+    const resumedSecond = await resumed.wait('session.started', (entry) => entry.seq > resumedApril.seq);
+    expect(resumedSecond.payload).toMatchObject({ profileId: secondProfile, nativeSession: { id: nativeId, instanceId: id } });
+    expect(store.sessionProfile(id, nativeId)).toBe(secondProfile);
+    resumed.send({ type: 'input.text', text: 'Which persona is active?' });
+    const otherReply = await resumed.wait('transcript.final', (entry) => entry.seq > resumedSecond.seq &&
+      entry.payload.text === 'second: Answer in plain language');
+    await resumed.wait('conversation.working', (entry) => entry.seq > otherReply.seq && !entry.payload.working);
+    expect(april.speech.at(-1)).toMatchObject({ voice: 'af_sarah', model: 'unused' });
+  } finally {
+    await gateway.sessions.close('test ended');
+    await Promise.all([april.server.stop(true), second.server.stop(true)]);
+  }
+}, 20_000);
+
+test('barge-in clears buffered playback and sends transcribed corrections to the same conversation', async () => {
+  const { ModularSession } = await import('../apps/gateway/src/providers/modular');
+  const { defaultProfile } = await import('../apps/gateway/src/config');
+  const events: import('../apps/gateway/src/contracts').VoiceEvent[] = [];
+  const requests: { path: string; model: string; voice?: string; input?: string }[] = [];
+  const prompts: string[] = [];
+  const secondPrompt = Promise.withResolvers<void>();
+  const fixture = Bun.serve({
+    hostname: '127.0.0.1', port: 0,
+    async fetch(request) {
+      const path = new URL(request.url).pathname;
+      if (path === '/audio/transcriptions') {
+        requests.push({ path, model: String((await request.formData()).get('model')) });
+        return Response.json({ text: 'Actually amend my task to use the new report.' });
+      }
+      const body = await request.json() as { model: string; voice?: string; input?: string };
+      requests.push({ path, ...body });
+      if (path === '/audio/speech') return new Response(new Uint8Array(24_000 * 2));
+      return new Response(null, { status: 404 });
+    }
+  });
+  const voiceConfig = {
+    type: 'modular' as const, stt: { model: 'whisper-test', url: fixture.url.href },
+    tts: { model: 'kokoro-test', url: fixture.url.href },
+    endSilenceMs: 256, minSpeechMs: 96, voices: ['af_bella']
+  };
+  const profile = defaultProfile(config);
+  profile.voice.voice = 'af_bella';
+  const conversation = {
+    id: 'native', async reply(text: string) {
+      prompts.push(text);
+      if (prompts.length === 2) secondPrompt.resolve();
+      return prompts.length === 1 ? 'Here is a long enough answer for playback.' : undefined;
+    },
+    async answer() {}, async close() {}
+  };
+  const session = new ModularSession(voiceConfig, { profile, audio: true, conversation }, async (frame) =>
+    frame.some((value) => value > 4000) ? 0.98 : 0.04);
+  const firstReply = Promise.withResolvers<void>();
+  const consumer = (async () => {
+    for await (const event of session.events) {
+      events.push(event);
+      if (event.type === 'speaking' && !event.speaking) firstReply.resolve();
+    }
+  })();
+  try {
+    session.sendText('Read the report');
+    await firstReply.promise;
+    const buffered = events.length;
+    for (let index = 0; index < 4; index++) session.sendAudio(new Int16Array(512).fill(5000), true);
+    for (let index = 0; index < 10; index++) session.sendAudio(new Int16Array(512));
+    await secondPrompt.promise;
+    const during = events.slice(buffered).map((event) => event.type).filter((type) => type === 'interrupted' || type === 'speech');
+    expect(during).toEqual(['interrupted', 'speech', 'speech']);
+    expect(prompts).toEqual(['Read the report', 'Actually amend my task to use the new report.']);
+    expect(requests).toContainEqual({ path: '/audio/transcriptions', model: 'whisper-test' });
+    expect(requests.find((entry) => entry.path === '/audio/speech')).toMatchObject({
+      model: 'kokoro-test', voice: 'af_bella', input: 'Here is a long enough answer for playback.'
+    });
+    expect(requests.every((entry) => entry.path.startsWith('/audio/'))).toBe(true);
+  } finally {
+    await session.close();
+    await consumer;
+    await fixture.stop(true);
+  }
+});
