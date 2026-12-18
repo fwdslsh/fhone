@@ -62,13 +62,17 @@ export async function setupCatalog({ target, endpoint }) {
   }
 }
 
-async function checkOpenCode(config) {
+function deadline(ms, signal) {
+  return signal ? AbortSignal.any([AbortSignal.timeout(ms), signal]) : AbortSignal.timeout(ms);
+}
+
+async function checkOpenCode(config, signal) {
   try {
     const headers = {};
     if (config.password !== undefined) headers.Authorization = `Basic ${Buffer.from(`${config.username}:${config.password}`).toString('base64')}`;
     else if (config.token) headers.Authorization = `Bearer ${config.token}`;
     const info = await readJson(await fetch(`${config.url.replace(/\/+$/, '')}/api/info`, {
-      headers, redirect: 'error', signal: AbortSignal.timeout(10_000)
+      headers, redirect: 'error', signal: deadline(10_000, signal)
     }));
     return /^2\./.test(info?.version) ? undefined : 'The gateway needs an OpenCode 2 server.';
   } catch (error) {
@@ -76,10 +80,10 @@ async function checkOpenCode(config) {
   }
 }
 
-async function checkSpeech({ stt, tts, voice }) {
+async function checkSpeech({ stt, tts, voice }, signal) {
   let samples;
   try {
-    const response = await speechRequest(tts, previewText, voice, AbortSignal.timeout(25_000));
+    const response = await speechRequest(tts, previewText, voice, deadline(25_000, signal));
     const bytes = await readBytes(response, maxAudioBytes);
     const type = response.headers.get('Content-Type') ?? '';
     if (/json|text|wav|mpeg/i.test(type) || bytes.length < playbackRate / 5 || bytes.length % 2 ||
@@ -101,7 +105,7 @@ async function checkSpeech({ stt, tts, voice }) {
     return samples[left] + (samples[left + 1] - samples[left]) * (position - left);
   });
   try {
-    const result = await readJson(await transcriptionRequest(stt, input, inputRate, AbortSignal.timeout(25_000)));
+    const result = await readJson(await transcriptionRequest(stt, input, inputRate, deadline(25_000, signal)));
     return typeof result?.text === 'string' && result.text.trim()
       ? { audio, transcript: result.text.trim().slice(0, 300) }
       : { audio, transcriptionIssue: 'Transcription returned no text for the voice sample.' };
@@ -110,10 +114,10 @@ async function checkSpeech({ stt, tts, voice }) {
   }
 }
 
-export async function setupPreview(input) {
+export async function setupPreview(input, signal) {
   const [openCodeIssue, speech] = await Promise.all([
-    input.opencode ? checkOpenCode(input.opencode) : undefined,
-    checkSpeech(input)
+    input.opencode ? checkOpenCode(input.opencode, signal) : undefined,
+    checkSpeech(input, signal)
   ]);
   return { ...speech, openCodeIssue };
 }

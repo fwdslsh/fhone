@@ -2,10 +2,10 @@ import { resolve, sep } from 'node:path';
 import { z } from 'zod';
 import {
   commandSchema, decodeAudio, encodeAudio, httpsLink, openCodeInstanceSchema, pairingLink, profileSchema, speechProviderSchema, stream,
-  type Command, type Envelope, type EventPayloads, type EventType, type OpenCodeInstance, type ProviderInfo
+  type Command, type Envelope, type EventPayloads, type EventType, type OpenCodeInstance, type ProviderInfo, type SpeechProviderInput
 } from '@assistant/protocol';
 import type { ServerWebSocket } from 'bun';
-import { configureGateway, defaultProfile, gatewayConfig, instanceConfig, modularDefaults, speechProviderConfig, type Config } from './config';
+import { configureGateway, defaultProfile, gatewayConfig, instanceConfig, modularDefaults, projectRoute, speechProviderConfig, type Config } from './config';
 import { Store } from './store';
 import { speechCatalog, projectAgents, validateProfile } from './catalog';
 import { OpenCodeAgent } from './agents/opencode';
@@ -77,12 +77,15 @@ export function createGateway(initialConfig: Config, store: Store, options: { po
   const providers = new Map<string, VoiceProvider>(Object.entries(config.voice.providers).map(([id, entry]) =>
     [id, entry.type === 'mock' ? new MockProvider(id) : entry.type === 'gpt-live' ? new LiveProvider(id, entry) : new ModularProvider(id, entry)]));
   const providerNames = new Map<string, string>();
-  for (const { id, connection } of store.speechConnections()) {
+  function registerSpeechConnection(id: string, connection: SpeechProviderInput) {
     const settings = speechProviderConfig(connection);
+    const provider = new ModularProvider(id, settings);
     config.voice.providers[id] = settings;
-    providers.set(id, new ModularProvider(id, settings));
+    providers.set(id, provider);
     providerNames.set(id, connection.name);
+    return provider;
   }
+  for (const { id, connection } of store.speechConnections()) registerSpeechConnection(id, connection);
   function providerInfo(entry: VoiceProvider): ProviderInfo {
     const settings = config.voice.providers[entry.id];
     return { id: entry.id, name: providerNames.get(entry.id), available: true, ...entry.capabilities(),
@@ -93,6 +96,32 @@ export function createGateway(initialConfig: Config, store: Store, options: { po
   const actionTargets = new Map<string, { device: string; expires: number }>();
   const webRoot = resolve(options.webRoot);
   if (!store.profile('default')) store.saveProfile('default', defaultProfile(config));
+
+  function firstSpeechProfile() {
+    const profile = store.profile('default');
+    return profile?.voice.provider === 'unconfigured' && !providers.has('unconfigured') ? profile : undefined;
+  }
+
+  function canSetUpSpeech(instanceId: string) {
+    const profile = firstSpeechProfile();
+    const route = profile && projectRoute(profile.delegation.defaultProject, config, profile.delegation);
+    return route?.adapter === instanceId && agents.get(instanceId)?.openConversation !== undefined;
+  }
+
+  // The OpenCode setup tool uses this first-run operation in-process. Paired
+  // devices continue to manage providers and profiles through their own API.
+  function setUpSpeech(connection: SpeechProviderInput, instanceId: string) {
+    const id = crypto.randomUUID();
+    const applied = store.db.transaction(() => {
+      const profile = firstSpeechProfile();
+      if (!profile || !canSetUpSpeech(instanceId)) return false;
+      store.saveSpeechConnection(id, connection);
+      store.saveProfile('default', { ...profile, voice: { provider: id, voice: connection.voice } });
+      return true;
+    }).immediate();
+    if (applied) registerSpeechConnection(id, connection);
+    return applied;
+  }
 
   function send(ws: ServerWebSocket<Peer>, event: Envelope) {
     if (ws.data.closed) return 0;
@@ -286,13 +315,8 @@ export function createGateway(initialConfig: Config, store: Store, options: { po
           if (path === '/api/voice-providers' && req.method === 'POST') {
             const connection = speechProviderSchema.parse(await body(req));
             const id = crypto.randomUUID();
-            const settings = speechProviderConfig(connection);
-            const provider = new ModularProvider(id, settings);
             store.saveSpeechConnection(id, connection);
-            config.voice.providers[id] = settings;
-            providers.set(id, provider);
-            providerNames.set(id, connection.name);
-            return response(providerInfo(provider), 201);
+            return response(providerInfo(registerSpeechConnection(id, connection)), 201);
           }
           if ((path === '/api/speech-models' || path === '/api/lab-models') && req.method === 'GET') {
             const providerId = url.searchParams.get('provider') ?? '';
@@ -426,7 +450,12 @@ export function createGateway(initialConfig: Config, store: Store, options: { po
   }, 2000);
   revocations.unref();
   return {
-    server, tasks, sessions,
+    server, tasks, sessions, canSetUpSpeech, setUpSpeech,
+    initialSpeechState() {
+      if (firstSpeechProfile()) return 'unconfigured';
+      const profile = store.profile('default');
+      return profile && providers.has(profile.voice.provider) ? 'configured' : 'custom';
+    },
     async close() {
       clearInterval(revocations);
       await sessions.close('gateway stopped');

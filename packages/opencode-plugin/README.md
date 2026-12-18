@@ -4,20 +4,29 @@ This server plugin runs the fhone gateway inside a Bun-based OpenCode 2 server. 
 
 Use **Use local OpenCode** in desktop setup or `./setup.sh opencode --config FILE` to install and configure the plugin. See [setup](https://github.com/fwdslsh/fhone/blob/main/docs/setup.md#terminal) for the config format. Guided setup starts the gateway locally on port 4175.
 
-## Install and pair manually
+## Install manually
 
-1. Extract the `fhone-opencode-plugin-<version>.tgz` from [fhone releases](https://github.com/fwdslsh/fhone/releases) to a folder you can keep. Add the absolute path to its extracted `package` directory to the `plugins` array in your global `opencode.json(c)`. Preserve the other plugins in that array. On Windows, use forward slashes in the path.
-2. Restart the OpenCode background service. Run these commands where the plugin is configured.
+Extract `fhone-opencode-plugin-<version>.tgz` to a folder you can keep. Add the absolute path to its extracted `package` directory to the `plugins` array in your global `opencode.json(c)`. Preserve the other entries. On Windows, use forward slashes in the path. Restart the background service with `opencode service restart`. [fhone releases](https://github.com/fwdslsh/fhone/releases)
 
-   ```sh
-   opencode service restart
-   opencode api GET /api/plugin
-   opencode api POST /api/rpc/fhone/pair --data '{}'
-   ```
+## Ask OpenCode to set up fhone
 
-3. Open the returned `pairUrl` and select **Pair device**. For the desktop app or KDE widget, enter `url` as its gateway and use `code`. Set your speech services in **Settings → Audio** if you did not supply a config file. Each code works once and expires after five minutes.
+1. Open an OpenCode session and say **Set up fhone**.
+2. Open the `speech-setup.json` template at the private host path reported by the tool. Fill it in directly in your editor. Use the `stt`, `tts`, and `voice` fields from the [terminal setup example](https://github.com/fwdslsh/fhone/blob/main/docs/setup.md#terminal). Add a `token` to each endpoint that needs an API key. On Unix, keep the file owned by the OpenCode account with permissions such as `0600`.
+3. Ask **Finish setting up fhone** and approve the OpenCode prompt. The tool checks OpenCode and sends a sample through both speech services before saving them to the default fhone profile. To test the file before applying it, ask **Check fhone setup**. Existing profile settings are preserved.
+4. Pair from your own terminal using the command below. Keep the setup file contents, API keys, and pairing output out of chat. After setup, you can remove the template. Fhone keeps the active configuration in its private database.
 
-The default client address is `http://127.0.0.1:4174`. The plugin detects its own registered OpenCode background service when available. If you use a foreground OpenCode server or another instance, add its connection in **Settings → OpenCode**.
+## Pair a device
+
+Run these on the host from a terminal outside the OpenCode chat.
+
+```sh
+opencode api GET /api/plugin
+opencode api POST /api/rpc/fhone/pair --data '{}'
+```
+
+Open the returned `pairUrl` and select **Pair device**, or enter the gateway address and code in the desktop app or KDE widget. Each code works once and expires after five minutes.
+
+The default client address is `http://127.0.0.1:4174`. The plugin uses its registered OpenCode background service when available. For a foreground server or a different instance, add its connection under **Settings → OpenCode**. If you paired a device before configuring speech, you can also add the services under **Settings → Audio**.
 
 ## Configure the host
 

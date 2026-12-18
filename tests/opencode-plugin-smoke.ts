@@ -1,5 +1,6 @@
 import { expect } from '@playwright/test';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { OpenCode } from '@opencode/client';
+import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Profile } from '../packages/protocol/src/index';
@@ -22,6 +23,61 @@ const env = {
 };
 let authorization = '';
 const fixture = openCodeFixture('plugin-fixture');
+const draftPath = join(env.XDG_DATA_HOME, 'fhone', 'speech-setup.json');
+const testKey = 'fixture-private-voice-key';
+const toolResults: string[] = [];
+const setupRequests: string[] = [];
+const speechCalls: string[] = [];
+let setupAction = 'apply';
+const setupFixture = Bun.serve({
+  hostname: '127.0.0.1', port: 0,
+  async fetch(request) {
+    const path = new URL(request.url).pathname;
+    setupRequests.push(path);
+    if (path === '/audio/speech' || path === '/audio/transcriptions') {
+      speechCalls.push(path);
+      if (request.headers.get('authorization') !== `Bearer ${testKey}`) return new Response(null, { status: 401 });
+      if (path === '/audio/transcriptions') return Response.json({ text: `Synthetic test. ${testKey}` });
+      return new Response(Int16Array.from({ length: 24_000 }, (_, index) => Math.round(800 * Math.sin(index / 8))));
+    }
+    if (path !== '/chat/completions') return new Response(null, { status: 404 });
+    const input = await request.json() as {
+      messages: { role: string; content?: unknown; tool_calls?: unknown[] }[];
+      tools?: { function?: { name: string } }[];
+    };
+    const completed = input.messages.at(-1)?.role === 'tool';
+    let delta: object;
+    let finish: string;
+    if (completed) {
+      toolResults.push(JSON.stringify(input.messages.at(-1)!.content));
+      delta = { content: 'The setup tool has replied.' };
+      finish = 'stop';
+    } else {
+      const tool = input.tools?.find(entry => entry.function?.name === 'fhone_setup');
+      if (!tool) {
+        if (!input.tools?.length) {
+          delta = { content: 'fhone setup' };
+          finish = 'stop';
+        } else {
+          const names = input.tools.map(entry => entry.function?.name).join(', ');
+          return Response.json({ error: { message: `Missing fhone_setup tool among ${names}` } }, { status: 422 });
+        }
+      } else {
+        delta = { tool_calls: [{
+          index: 0, id: 'fhone-setup-call', type: 'function',
+          function: { name: tool.function!.name, arguments: JSON.stringify({ action: setupAction }) }
+        }] };
+        finish = 'tool_calls';
+      }
+    }
+    const chunk = (value: object, reason: string | null) => `data: ${JSON.stringify({
+      id: 'fhone-setup-fixture', object: 'chat.completion.chunk', created: 1, model: 'setup-fixture',
+      choices: [{ index: 0, delta: value, finish_reason: reason }]
+    })}\n\n`;
+    return new Response(chunk({ role: 'assistant', ...delta }, null) + chunk({}, finish) + 'data: [DONE]\n\n',
+      { headers: { 'content-type': 'text/event-stream' } });
+  }
+});
 const log: string[] = [];
 let server: Bun.Subprocess<'ignore', 'ignore', 'pipe'> | undefined;
 let audio: WebSocket | undefined;
@@ -30,7 +86,12 @@ async function install(path: string) {
   const unpack = Bun.spawnSync(['tar', '-xzf', path, '-C', temporary]);
   if (unpack.exitCode !== 0) throw new Error(unpack.stderr.toString());
   await writeFile(join(config, 'opencode', 'opencode.json'), JSON.stringify({
-    plugins: [{ package: join(temporary, 'package'), options: { port: 0 } }]
+    plugins: [{ package: join(temporary, 'package'), options: { port: 0 } }],
+    providers: { fixture: {
+      package: '@opencode/ai/providers/openai-compatible',
+      settings: { baseURL: setupFixture.url.href, apiKey: 'fixture-chat-key' },
+      models: { 'setup-fixture': {} }
+    } }
   }));
 }
 
@@ -104,6 +165,58 @@ type Bootstrap = {
   profiles: { id: string; profile: Profile }[];
 };
 
+async function agentSetup(upstream: string) {
+  const client = OpenCode.make({ baseUrl: upstream, headers: { authorization } });
+  const run = async (action: string) => {
+    setupAction = action;
+    const session = await client.session.create({
+      location: { directory: workspace }, model: { providerID: 'fixture', id: 'setup-fixture' }
+    });
+    const before = toolResults.length;
+    await client.session.prompt({ sessionID: session.id, text: 'Set up fhone using its tool.' });
+    return {
+      sessionID: session.id,
+      result: async (pattern: RegExp) => {
+        await expect.poll(() => toolResults[before] ?? '', { timeout: 12_000 }).toMatch(pattern).catch(async error => {
+          const messages = await client.message.list({ sessionID: session.id });
+          console.error('Setup model requests:', setupRequests, messages.data.map(message =>
+            message.type === 'assistant' ? { finish: message.finish, error: message.error } : message.type));
+          throw error;
+        });
+        expect(toolResults[before]).not.toContain(testKey);
+        expect(toolResults[before]).not.toContain('#pair=');
+        expect(toolResults[before]).not.toContain('UklGR');
+      }
+    };
+  };
+  const created = await run('apply');
+  await created.result(/private setup template/);
+  if (process.platform !== 'win32') expect((await stat(draftPath)).mode & 0o777).toBe(0o600);
+  expect(speechCalls).toHaveLength(0);
+  const draft = {
+    stt: { url: setupFixture.url.href, model: 'fixture-model', token: testKey },
+    tts: { url: setupFixture.url.href, model: 'fixture-model', token: testKey },
+    voice: 'setup-voice'
+  };
+  await writeFile(draftPath, JSON.stringify({ ...draft, stt: { ...draft.stt, token: 'bad-key' } }));
+  await (await run('check')).result(/Transcription rejected the credentials/);
+  await writeFile(draftPath, JSON.stringify(draft));
+  const beforeApproval = speechCalls.length;
+  const decide = async (sessionID: string, decision: 'reject' | 'once') => {
+    await expect.poll(async () => (await client.permission.list({ sessionID })).length, { timeout: 12_000 }).toBe(1);
+    expect(speechCalls).toHaveLength(beforeApproval);
+    const [permission] = await client.permission.list({ sessionID });
+    expect(permission.action).toBe('fhone_setup_apply');
+    await client.permission.reply({ sessionID, requestID: permission.id, decision });
+  };
+  await decide((await run('apply')).sessionID, 'reject');
+  const applied = await run('apply');
+  await decide(applied.sessionID, 'once');
+  await applied.result(/default profile is configured/);
+  await (await run('apply')).result(/default profile is configured/);
+  expect(speechCalls).toHaveLength(beforeApproval + 2);
+}
+
 try {
   await Promise.all([mkdir(join(config, 'opencode'), { recursive: true }), mkdir(workspace), mkdir(alternate)]);
   await install(archive);
@@ -114,6 +227,7 @@ try {
   expect(rejected.status).toBe(401);
   await cli(['api', 'GET', '/api/plugin']);
   await rpc<{ url: string }>(upstream, 'status');
+  await agentSetup(upstream);
   const { output: { code, url, pairUrl } } = await cli<{ output: { code: string; url: string; pairUrl: string } }>([
     'api', 'POST', '/api/rpc/fhone/pair', '--data', '{}'
   ]);
@@ -152,6 +266,7 @@ try {
     return json as T;
   }
   const initial = await get<Bootstrap>('/api/bootstrap');
+  expect(initial.profiles.find(({ id }) => id === 'default')?.profile.voice.voice).toBe('setup-voice');
   expect(initial.projectInstances.default).toBe('local');
   expect(initial.instances.find(({ id }) => id === 'local')?.url).toBe(new URL(upstream).href);
   const instance = await save<{ id: string }>('/api/opencode-instances', {
@@ -199,7 +314,7 @@ try {
   const after = await get<Bootstrap>('/api/bootstrap', restarted.url);
   expect(after.instances.some(({ id }) => id === instance.id)).toBe(true);
   expect(after.profiles.find(({ id }) => id === 'default')?.profile.voice.voice).toBe('fixture-voice');
-  console.log('Verified the packaged plugin, pairing, managed server discovery, shared listener, conversation, WASM audio, and persistence after restart.');
+  console.log('Verified packaged OpenCode agent setup, approval and rejection, private credentials, pairing, WASM audio, and persistence after restart.');
 } catch (error) {
   console.error(log.join('').slice(-7000));
   throw error;
@@ -207,5 +322,6 @@ try {
   audio?.close();
   await stop();
   await fixture.server.stop(true);
+  await setupFixture.stop(true);
   await rm(temporary, { recursive: true, force: true });
 }

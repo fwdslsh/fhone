@@ -10,6 +10,7 @@ import { pairingLink } from '../../protocol/src/index';
 import { gatewayConfig, type OpenCodeConfig } from '../../gateway/src/config';
 import { createGateway } from '../../gateway/src/main';
 import { Store } from '../../gateway/src/store';
+import { registerSetupTool } from './setup-tool';
 
 const id = 'fhone';
 const webRoot = fileURLToPath(new URL('../../web/', import.meta.url));
@@ -87,10 +88,11 @@ async function start(options: z.output<typeof optionsSchema>, db: string) {
   }
   env.wasm.wasmPaths = new URL('./', import.meta.url).href;
   const config = await gatewayConfig(db, options.configPath, setupConfig);
+  let openCode: OpenCodeConfig | undefined;
   if (!options.configPath && config.projects.default && !config.projects.default.adapter && !config.agents.local) {
-    const host = await hostConnection();
-    if (host) {
-      config.agents.local = host;
+    openCode = await hostConnection();
+    if (openCode) {
+      config.agents.local = openCode;
       config.projects.default.adapter = 'local';
     }
   }
@@ -100,7 +102,7 @@ async function start(options: z.output<typeof optionsSchema>, db: string) {
     const url = new URL(options.publicOrigin ?? gateway.server.url.href);
     if (url.hostname === '0.0.0.0') url.hostname = '127.0.0.1';
     if (url.hostname === '[::]') url.hostname = '[::1]';
-    return { gateway, store, url: url.href };
+    return { gateway, store, openCode, db, url: url.href };
   } catch (error) {
     store.db.close();
     throw error;
@@ -150,8 +152,13 @@ export default Plugin.define({
     const options = ctx.options ?? {};
     const installed = await Bun.file(setupConfig).exists();
     const { running, release } = await acquire(optionsSchema.parse(installed ? { port: 4175, ...options } : options));
+    const registrations: { dispose: () => Promise<void> }[] = [];
+    async function cleanup() {
+      await Promise.allSettled(registrations.map(registration => registration.dispose()));
+      await release();
+    }
     try {
-      const registration = await ctx.rpc.register(rpc, {
+      registrations.push(await ctx.rpc.register(rpc, {
         status: async () => ({ url: running.url }),
         pair: async () => {
           const pairing = running.store.issueCode();
@@ -161,16 +168,11 @@ export default Plugin.define({
             pairUrl: pairingLink(running.url, pairing.code)
           };
         }
-      });
-      return async () => {
-        try {
-          await registration.dispose();
-        } finally {
-          await release();
-        }
-      };
+      }));
+      registrations.push(await registerSetupTool(ctx, running));
+      return cleanup;
     } catch (error) {
-      await release();
+      await cleanup();
       throw error;
     }
   }
