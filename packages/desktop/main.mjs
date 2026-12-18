@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { join } from 'node:path';
-import { gatewayOrigin, matchesOrigin, phoneGatewayOrigin, readSettings, writeSettings } from './settings.mjs';
+import { gatewayInvitation, gatewayOrigin, matchesOrigin, phoneGatewayOrigin, readSettings, writeSettings } from './settings.mjs';
 import { enrollDesktop, openCodeSetup, setupLink, speechConnection } from './opencode-setup.mjs';
 import { ManagedOpenCode, managedSpeech } from './managed-opencode.mjs';
 
@@ -182,7 +182,7 @@ function openAssistant(pairingLink, enrollmentCode) {
     const origin = settings.origin;
     void startDedicated().then(() => {
       if (quitting || settings.origin !== origin || !settings.managed) return;
-      if (dedicated.origin !== origin) throw new Error('The dedicated gateway address changed. Select Dedicated OpenCode in Gateway setup to reconnect.');
+      if (dedicated.origin !== origin) throw new Error('The dedicated gateway address changed. Select Start on this computer in Gateway setup to reconnect.');
       openAssistant(pairingLink, enrollmentCode);
     }).catch(error => {
       if (!quitting && settings.managed && settings.origin === origin) openSetup(error.message);
@@ -474,8 +474,7 @@ async function start() {
       } else if (setupInstance || choice?.mode === 'opencode-remote') {
         return 'Connect to the OpenCode instance first.';
       } else if (choice?.mode === 'connect') {
-        origin = gatewayOrigin(choice.origin);
-        code = typeof choice.code === 'string' ? choice.code.trim() : '';
+        ({ origin, code } = gatewayInvitation(choice.origin, choice.code));
       } else {
         const result = await provision(choice?.mode, services, choice?.config, message => {
           if (!window.isDestroyed()) window.webContents.send('gateway:progress', message);

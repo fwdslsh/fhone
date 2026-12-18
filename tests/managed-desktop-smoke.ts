@@ -115,12 +115,12 @@ try {
   }));
   const setup = await launch();
   const nextStep = setup.getByRole('button', { name: 'Continue', exact: true });
-  await setup.getByRole('radio', { name: 'Set up a new gateway' }).check();
-  await nextStep.click();
-  await setup.getByRole('radio', { name: 'Dedicated OpenCode' }).check();
-  await nextStep.click();
-  await expect(setup.getByText('Dedicated OpenCode is ready', { exact: false })).toBeVisible({ timeout: 30_000 });
-  await nextStep.click();
+  const startLocal = setup.getByRole('button', { name: 'Start on this computer' });
+  await startLocal.click();
+  await expect(setup.getByLabel('OpenCode Console API key')).toBeVisible({ timeout: 30_000 });
+  await setup.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(startLocal).toBeVisible();
+  await startLocal.click();
   await expect(setup.getByLabel('OpenCode Console API key')).toBeVisible();
   await expect(setup.getByLabel('Speech base URL', { exact: true })).toBeHidden();
   const first = await service();
@@ -139,7 +139,7 @@ try {
   await setup.getByRole('button', { name: 'Test and preview' }).click();
   await expect(setup.getByText('Transcription verified.')).toBeVisible();
   await expect(setup.locator('audio')).toHaveAttribute('src', /^blob:/);
-  await setup.getByText('Advanced Experimental').click();
+  await setup.getByText('Phone access Experimental').click();
   await expect(setup.getByLabel('Allow phone access')).not.toBeChecked();
   await setup.getByLabel('Allow phone access').check();
   const target = await setup.getByLabel('Local proxy target').inputValue();
@@ -208,7 +208,6 @@ try {
   await application!.evaluate(({ app }, link) => app.emit('second-instance', {}, [link]),
     `fhone://setup?instance=${output.instanceId}`);
   const wizard = await handoff;
-  await wizard.getByRole('button', { name: 'Continue', exact: true }).click();
   await wizard.getByRole('button', { name: 'Open fhone' }).click();
   await expect(reopened.getByRole('button', { name: 'Start conversation' })).toBeEnabled();
   await expect.poll(() => application!.windows().length).toBe(1);

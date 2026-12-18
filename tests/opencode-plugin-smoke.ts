@@ -226,11 +226,10 @@ async function finishSetup(upstream: string, instanceId: string, link: string) {
   const app = await _electron.launch({ executablePath: electron, args: [resolve('packages/desktop'), link], env });
   try {
     const setup = await app.firstWindow();
-    await expect(setup.getByText('OpenCode connected at', { exact: false })).toBeVisible();
-    await expect(setup.getByRole('radio', { name: 'Docker gateway' })).toBeHidden();
+    await expect(setup.getByRole('heading', { name: 'Choose your voice services' })).toBeVisible();
+    await expect(setup.getByRole('button', { name: 'Set up with Docker' })).toBeHidden();
     await expect(setup.getByLabel('OpenCode address')).toBeHidden();
     const nextStep = setup.getByRole('button', { name: 'Continue', exact: true });
-    await nextStep.click();
     await setup.getByLabel('Transcription base URL').fill(endpoint.url);
     await setup.getByLabel('Transcription model ID').fill(endpoint.model);
     await setup.getByLabel('Transcription API key').fill(testKey);
@@ -240,7 +239,7 @@ async function finishSetup(upstream: string, instanceId: string, link: string) {
     await setup.getByLabel('Default voice ID').fill(draft.voice);
     await nextStep.click();
     const finish = setup.getByRole('button', { name: 'Finish', exact: true });
-    await expect(finish).toBeDisabled();
+    await expect(finish).toBeHidden();
     await setup.getByRole('button', { name: 'Test and preview' }).click();
     await expect(setup.getByText('Transcription verified.')).toBeVisible();
     await expect(setup.locator('audio')).toHaveAttribute('src', /^blob:/);
@@ -262,7 +261,6 @@ async function finishSetup(upstream: string, instanceId: string, link: string) {
     const reopened = app.waitForEvent('window');
     await app.evaluate(({ app }, launch) => app.emit('second-instance', {}, [launch]), link);
     const wizard = await reopened;
-    await wizard.getByRole('button', { name: 'Continue', exact: true }).click();
     await wizard.getByRole('button', { name: 'Open fhone', exact: true }).click();
     await expect(voice.getByRole('button', { name: 'Start conversation' })).toBeEnabled();
     expect(await pairedDevices()).toBe(1);
@@ -274,11 +272,8 @@ async function finishSetup(upstream: string, instanceId: string, link: string) {
     env: { ...env, XDG_CONFIG_HOME: join(temporary, 'remote-desktop') } });
   try {
     const wizard = await remote.firstWindow();
-    const next = wizard.getByRole('button', { name: 'Continue', exact: true });
-    await wizard.getByRole('radio', { name: 'Use something I already run' }).check();
-    await next.click();
-    await wizard.getByRole('radio', { name: 'OpenCode on another computer' }).check();
-    await next.click();
+    await wizard.getByRole('button', { name: 'Connect to an existing setup' }).click();
+    await wizard.getByRole('button', { name: 'OpenCode on another computer' }).click();
     await wizard.getByLabel('OpenCode address').fill(upstream);
     await wizard.getByLabel('OpenCode password').fill('incorrect-password');
     const connect = wizard.getByRole('button', { name: 'Connect to OpenCode' });
@@ -307,7 +302,7 @@ async function manualSetup(link: string) {
   process.once('SIGINT', quit);
   process.once('SIGTERM', quit);
   try {
-    await expect((await app.firstWindow()).getByText('OpenCode connected at', { exact: false })).toBeVisible();
+    await expect((await app.firstWindow()).getByRole('heading', { name: 'Choose your voice services' })).toBeVisible();
     console.log(`
 The agent’s link opened the fhone setup window for the disposable OpenCode instance.
 
@@ -316,7 +311,7 @@ The agent’s link opened the fhone setup window for the disposable OpenCode ins
   Transcription and speech API key    ${testKey}
   Default voice ID                    setup-voice
 
-Select Continue, enter those values, then select Continue, Test and preview, and Finish.
+Enter those values, then select Continue, Test and preview, and Finish.
 Fhone should open Voice already paired.
 ${sample?.length ? 'The preview uses a local synthesized test phrase.' : 'The preview uses a brief tone.'}
 You can also type a message in Transcript or try your microphone. The fixture

@@ -76,7 +76,7 @@ export function registerSetupTool(ctx: Plugin.Context, host: SetupHost) {
       input: { type: 'object', properties: {}, additionalProperties: false },
       async execute() {
         const link = `fhone://setup?instance=${host.store.instanceId}`;
-        return { content: `[Open fhone setup](${link}) for this OpenCode instance. If the link does not open, launch fhone and select the matching OpenCode option under Use something I already run. [Get the desktop app](https://github.com/fwdslsh/fhone/releases). Enter service details only in the fhone window.` };
+        return { content: `[Open fhone setup](${link}) for this OpenCode instance. If the link does not open, launch fhone and select the matching OpenCode option under Connect to an existing setup. [Get the desktop app](https://github.com/fwdslsh/fhone/releases). Enter service details only in the fhone window.` };
       }
     });
   });

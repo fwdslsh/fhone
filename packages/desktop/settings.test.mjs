@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { createServer } from 'node:http';
 import { OpenCode } from '@opencode/client';
-import { gatewayOrigin, matchesOrigin, phoneGatewayOrigin, readSettings, writeSettings } from './settings.mjs';
+import { gatewayInvitation, gatewayOrigin, matchesOrigin, phoneGatewayOrigin, readSettings, writeSettings } from './settings.mjs';
 import { openCodeSetup, setupLink } from './opencode-setup.mjs';
 import { checkManagedModel, managedSpeech } from './managed-opencode.mjs';
 
@@ -50,6 +50,19 @@ test('normalizes hosted HTTPS and loopback HTTP gateway origins', () => {
   assert.equal(matchesOrigin('https://fhone.example.com:8443', 'https://fhone.example.com'), false);
   assert.equal(matchesOrigin('blob:https://fhone.example.com/id', 'https://fhone.example.com'), false);
   assert.equal(matchesOrigin('not a URL', 'https://fhone.example.com'), false);
+});
+
+test('accepts a fhone pairing link without broadening the gateway address it trusts', () => {
+  const code = 'abcdef1234';
+  assert.deepEqual(gatewayInvitation(` https://fhone.example.com/#pair=${code} `), { origin: 'https://fhone.example.com', code });
+  assert.deepEqual(gatewayInvitation('http://127.0.0.1:2222', code), { origin: 'http://127.0.0.1:2222', code });
+  for (const value of [
+    `http://fhone.example.com/#pair=${code}`, `https://user:pass@fhone.example.com/#pair=${code}`,
+    `https://fhone.example.com/tray#pair=${code}`, `https://fhone.example.com/?a=b#pair=${code}`,
+    `https://fhone.example.com/#pair=${code}&other=true`, `https://fhone.example.com/#pair=${code}#other`,
+    'https://fhone.example.com/#pair=invalid'
+  ]) assert.throws(() => gatewayInvitation(value));
+  assert.throws(() => gatewayInvitation(`https://fhone.example.com/#pair=${code}`, '1234567890'));
 });
 
 test('recovers from missing or malformed settings and replaces valid preferences', (context) => {

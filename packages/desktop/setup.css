@@ -24,12 +24,10 @@ fieldset label { font-weight: 620; }
 legend { padding: 0 5px; color: var(--accent); font-weight: 640; }
 label span { color: var(--muted); font-weight: 400; }
 .choices { border: 0; padding: 0; }
-.choices label { display: flex; align-items: flex-start; gap: 10px; padding: 12px; border: 1px solid var(--border); border-radius: 9px; cursor: pointer; }
-.choices label:hover { background: #24362a; }
-.choices label:has(:checked) { border-color: var(--accent); background: #273b2a; }
-.choices strong { display: block; color: #edf0df; font-weight: 650; }
-.choices small { display: block; margin-top: 2px; font-size: 13px; }
-.choices input { flex: none; margin: 3px 0 0; accent-color: var(--accent); }
+.choices button { width: 100%; text-align: left; padding: 12px; border-color: var(--border); background: #202d24; color: inherit; }
+.choices button:hover { border-color: var(--accent); background: #273b2a; }
+.choices strong { display: block; font-weight: 650; }
+.choices small { display: block; margin-top: 2px; font-size: 13px; font-weight: 400; color: var(--muted); }
 #basic, #bearer { padding: 0; border: 0; }
 #connect { border: 0; padding: 3px 0; }
 input, select, button { border-radius: 6px; font: inherit; }
@@ -40,6 +38,8 @@ details summary { padding: 10px 12px; cursor: pointer; font-weight: 620; }
 details summary span { margin-inline-start: 4px; color: var(--muted); font-weight: 400; }
 .extra { padding: 0 12px 12px; }
 .extra button { margin-top: 8px; }
+.choices .extra button { margin-top: 0; }
+.code-entry { display: grid; gap: 5px; }
 #widget-options { margin-top: 10px; }
 #phone-access, #phone-settings { border: 0; padding: 0; }
 #phone-access { padding: 0 12px 12px; }
@@ -49,6 +49,7 @@ footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 button { padding: 9px 15px; color: #19291e; background: var(--accent); border: 1px solid transparent; font-weight: 670; cursor: pointer; }
 button:disabled { opacity: .55; cursor: default; }
 #submit { margin-inline-start: auto; }
+#test:not(.secondary) { margin-inline-start: auto; }
 .secondary { background: transparent; color: inherit; border-color: var(--border); }
 button.secondary:hover:not(:disabled) { background: #24362a; }
 :focus-visible { outline: 2px solid #e3a866; outline-offset: 2px; }

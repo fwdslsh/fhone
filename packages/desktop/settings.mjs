@@ -17,6 +17,21 @@ export function gatewayOrigin(value) {
   return url.origin;
 }
 
+export function gatewayInvitation(value, separateCode) {
+  const address = typeof value === 'string' ? value.trim() : '';
+  const fragment = address.indexOf('#');
+  const origin = gatewayOrigin(fragment < 0 ? address : address.slice(0, fragment));
+  const code = typeof separateCode === 'string' ? separateCode.trim() : '';
+  if (fragment < 0) {
+    if (code && !/^[0-9a-f]{10}$/i.test(code)) throw new Error('Enter the 10-character pairing code.');
+    return { origin, code };
+  }
+  const invitation = /^#pair=([0-9a-f]{10})$/i.exec(address.slice(fragment))?.[1];
+  if (!invitation) throw new Error('Paste the complete fhone pairing link, or enter the fhone address by itself.');
+  if (code && code.toUpperCase() !== invitation.toUpperCase()) throw new Error('Use the pairing link or a separate code for the address.');
+  return { origin, code: invitation };
+}
+
 export function matchesOrigin(value, origin) {
   try {
     const url = new URL(value);

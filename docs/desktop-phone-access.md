@@ -2,13 +2,13 @@
 
 **Advanced · Experimental**
 
-**Dedicated OpenCode** starts the OpenCode 2 binary bundled with fhone, using a private workspace, configuration, and service registration. An OpenCode 1.x or 2.x installation on the same machine can keep running with its own configuration and sessions. The desktop uses its own loopback gateway address, and quitting fhone stops its dedicated service.
+**Start on this computer** launches the OpenCode 2 binary bundled with fhone, using a private workspace, configuration, and service registration. An OpenCode 1.x or 2.x installation on the same machine can keep running with its own configuration and sessions. The desktop uses its own loopback gateway address, and quitting fhone stops its dedicated service.
 
 **Allow phone access** lets phones pair with that same gateway over a private HTTPS address. The phone browser needs a certificate it trusts to open the microphone. OpenCode’s own API stays on loopback. Keep the desktop app running and use a private or access-controlled proxy.
 
 ## Enable and pair
 
-1. Open **Gateway setup** from the tray and select **Set up a new gateway → Dedicated OpenCode**. On the last step, expand **Advanced** and turn on **Allow phone access**.
+1. Open **Gateway setup** from the tray and select **Start on this computer**. On the last step, expand **Phone access** and turn on **Allow phone access**.
 2. Copy **Local proxy target**. Set up one of the HTTPS options below on the computer running fhone.
 3. Enter the resulting **Private HTTPS address**, such as `https://fhone.example.com`. Finish setup or select **Save and open fhone**. Setup checks the certificate and that the proxy reaches this instance.
 4. Choose **Pair phone** from the tray, generate a pairing code, and copy the pairing link. Open it on the phone while it can reach your private network. Each link expires after five minutes and works once.

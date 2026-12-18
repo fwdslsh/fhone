@@ -19,19 +19,22 @@ Each release includes a `SHA256SUMS` file. The macOS and Windows builds may prom
 ## Desktop app
 
 1. Download your platform’s desktop app. On macOS, open the DMG and drag fhone to Applications. On Windows, run the installer. On Linux, make the AppImage executable and open it. For a source build, see [desktop clients](clients.md).
-2. Choose **Use something I already run** or **Set up a new gateway**, then select the option that matches your setup.
+2. Choose **Start on this computer** to use the OpenCode bundled with fhone. It runs in its own workspace. Use an [OpenCode Console key](https://opencode.ai/console) with pay-as-you-go credits or connect your own speech services.
+3. If you already have something to connect to, select **Connect to an existing setup**.
 
    | If you have | Choose |
    | --- | --- |
-   | A fhone URL or pairing code | **fhone gateway**. Enter the address and, if needed, a code from a paired device or the gateway host. |
-   | OpenCode 2 installed here | **OpenCode on this computer**. Fhone can install its plugin and restart the OpenCode background service during setup. |
+   | A fhone pairing link or URL | **Pairing link or fhone address**. Paste the link as it is, or enter just the address and expand the separate code field if you have a code. |
+   | OpenCode 2 installed here | **OpenCode on this computer**. Fhone can install its plugin and restart OpenCode during setup. |
    | An OpenCode 2 server with the fhone plugin | **OpenCode on another computer**. Enter the OpenCode server’s HTTPS address and password. |
-   | A desktop that needs its own OpenCode and gateway | **Dedicated OpenCode**. The app includes both. Use an [OpenCode Console key](https://opencode.ai/console) with pay-as-you-go credits or your own speech services. |
-   | Docker Compose and a reachable OpenCode 2 server | **Docker gateway**. Fhone hosts the gateway in Docker and connects to the OpenCode server you enter. |
 
-3. Follow the connection check. For a new voice setup, enter your speech settings, select **Continue**, then **Test and preview**. Select **Finish** when the checks pass. Docker and a fresh local OpenCode plugin installation open the pairing screen with the code filled in.
+   To host the gateway in Docker, expand **More setup options** and select **Set up with Docker**. You’ll need Docker Compose and an OpenCode 2 server the container can reach.
 
-Voice endpoints can include a prefix such as `/v1`. Use **Find models** and **Find voices** to load provider suggestions. Dedicated OpenCode can run alongside another OpenCode installation. To share it with a phone, use **Advanced** on the last step. [Experimental phone access](desktop-phone-access.md)
+4. For a new voice setup, enter your speech settings and select **Continue → Test and preview → Finish**. Docker and a fresh local OpenCode plugin installation open the pairing screen with the code filled in.
+
+See the [setup workflow diagram](setup-workflow.md) for the steps and options on each path.
+
+Voice endpoints can include a prefix such as `/v1`. Use **Find models** and **Find voices** to load provider suggestions. Dedicated OpenCode can run alongside another OpenCode installation. To share it with a phone, expand **Phone access** on the last step. [Experimental phone access](desktop-phone-access.md)
 
 If the plugin is installed, ask OpenCode **Set up fhone**. The link opens directly at the connection step. A configured gateway skips voice setup and opens already paired. [OpenCode setup](https://github.com/fwdslsh/fhone/tree/main/packages/opencode-plugin#ask-opencode-to-set-up-fhone)
 
@@ -77,6 +80,6 @@ On KDE Plasma 6, run `./setup.sh widget` and add **fhone** from Plasma’s widge
 
 1. Serve the gateway at an [HTTPS address](deployment.md) reachable from the device.
 2. Open **Settings → Devices** on a paired device, generate a code, and select **Copy pairing link**.
-3. Open the link on the new device and select **Pair device**. In the desktop app, choose **fhone gateway** under **Use something I already run** and enter the gateway address and code.
+3. Open the link on the new device and select **Pair device**. In the desktop app, choose **Pairing link or fhone address** under **Connect to an existing setup** and paste the pairing link.
 
 A code works once and expires after five minutes. Use **Settings → Devices** to revoke a device.

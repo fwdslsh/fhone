@@ -12,38 +12,42 @@
   <main>
     <header>
       <div class="step-meta"><span>Set up fhone</span><span id="step-count"></span></div>
-      <h1 id="step-title" tabindex="-1">How would you like to set up fhone?</h1>
+      <h1 id="step-title" tabindex="-1">How will you use fhone?</h1>
       <p id="intro"></p>
     </header>
     <form>
       <div id="step-body">
         <fieldset id="start" class="choices" aria-label="Setup type" disabled hidden>
-          <label><input type="radio" name="intent" value="existing" aria-labelledby="existing-label" aria-describedby="existing-description">
-            <span><strong id="existing-label">Use something I already run</strong><small id="existing-description">Connect to a fhone gateway or an OpenCode 2 installation.</small></span></label>
-          <label><input type="radio" name="intent" value="new" aria-labelledby="new-label" aria-describedby="new-description">
-            <span><strong id="new-label">Set up a new gateway</strong><small id="new-description">Start a dedicated assistant or host a gateway with Docker.</small></span></label>
+          <button type="button" data-route="managed" aria-labelledby="managed-label" aria-describedby="managed-description">
+            <strong id="managed-label">Start on this computer</strong><small id="managed-description">Run your own assistant with the OpenCode included with fhone.</small></button>
+          <button type="button" id="connect-existing" aria-labelledby="existing-label" aria-describedby="existing-description">
+            <strong id="existing-label">Connect to an existing setup</strong><small id="existing-description">Use a fhone address, a pairing link, or your own OpenCode installation.</small></button>
+          <details>
+            <summary>More setup options</summary>
+            <div class="extra"><button type="button" data-route="docker" aria-labelledby="docker-label" aria-describedby="docker-description">
+              <strong id="docker-label">Set up with Docker</strong><small id="docker-description">Run the fhone gateway in Docker Compose and connect it to OpenCode 2.</small></button></div>
+          </details>
         </fieldset>
         <fieldset id="existing" class="choices" aria-label="Existing connection" disabled hidden>
-          <label><input type="radio" name="existing" value="connect" aria-labelledby="gateway-label" aria-describedby="gateway-description">
-            <span><strong id="gateway-label">fhone gateway</strong><small id="gateway-description">Pair with fhone using its address, on this computer or another device.</small></span></label>
-          <label><input type="radio" name="existing" value="opencode" aria-labelledby="local-label" aria-describedby="local-description">
-            <span><strong id="local-label">OpenCode on this computer</strong><small id="local-description">Use the OpenCode 2 installation you already have here.</small></span></label>
-          <label><input type="radio" name="existing" value="opencode-remote" aria-labelledby="remote-label" aria-describedby="remote-description">
-            <span><strong id="remote-label">OpenCode on another computer</strong><small id="remote-description">Connect over HTTPS to an OpenCode 2 server running the fhone plugin.</small></span></label>
-        </fieldset>
-        <fieldset id="new" class="choices" aria-label="Gateway hosting" disabled hidden>
-          <label><input type="radio" name="new" value="managed" aria-labelledby="managed-label" aria-describedby="managed-description">
-            <span><strong id="managed-label">Dedicated OpenCode</strong><small id="managed-description">Run the copy bundled with fhone in its own workspace.</small></span></label>
-          <label><input type="radio" name="new" value="docker" aria-labelledby="docker-label" aria-describedby="docker-description">
-            <span><strong id="docker-label">Docker gateway</strong><small id="docker-description">Host fhone with Docker Compose and connect it to an OpenCode 2 server.</small></span></label>
+          <button type="button" data-route="connect" aria-labelledby="gateway-label" aria-describedby="gateway-description">
+            <strong id="gateway-label">Pairing link or fhone address</strong><small id="gateway-description">Use a fhone setup you already have, here or on another device.</small></button>
+          <button type="button" data-route="opencode" aria-labelledby="local-label" aria-describedby="local-description">
+            <strong id="local-label">OpenCode on this computer</strong><small id="local-description">Use the OpenCode 2 installation you already have here.</small></button>
+          <button type="button" data-route="opencode-remote" aria-labelledby="remote-label" aria-describedby="remote-description">
+            <strong id="remote-label">OpenCode on another computer</strong><small id="remote-description">Connect to an OpenCode 2 server that has the fhone plugin.</small></button>
         </fieldset>
         <section id="connection-step" hidden>
           <fieldset id="connect">
-            <label for="origin">Gateway address</label>
+            <label for="origin">Pairing link or fhone address</label>
             <input id="origin" type="url" placeholder="https://fhone.example.com" autocomplete="url" spellcheck="false" required>
-            <label for="code">Pairing code <span>optional</span></label>
-            <input id="code" type="text" maxlength="10" autocomplete="one-time-code" spellcheck="false">
-            <p>Get a code from Settings → Devices on a paired device or from the host’s setup command.</p>
+            <p>Get a link or code from <strong>Settings → Devices</strong> on a paired device, or from the host’s setup command.</p>
+            <details id="code-option">
+              <summary>I have a separate pairing code</summary>
+              <div class="extra code-entry">
+                <label for="code">Pairing code</label>
+                <input id="code" type="text" maxlength="10" autocomplete="one-time-code" spellcheck="false">
+              </div>
+            </details>
           </fieldset>
           <section id="requirements" aria-label="Host requirements" hidden>
             <p id="requirement-status" role="status"></p>
@@ -137,7 +141,7 @@
             <audio id="preview" controls aria-label="Voice preview" hidden></audio>
           </section>
           <details id="advanced" hidden>
-            <summary>Advanced <span>Experimental</span></summary>
+            <summary>Phone access <span>Experimental</span></summary>
             <fieldset id="phone-access" disabled>
               <label><input id="allow-phone" type="checkbox"> Allow phone access</label>
               <p>Pair a phone over private HTTPS while fhone runs on this computer.</p>
@@ -159,7 +163,7 @@
           </div>
         </details>
       </div>
-      <div class="wizard-actions">
+      <div id="wizard-actions" class="wizard-actions" hidden>
         <p id="error" role="alert" hidden></p>
         <p id="status" role="status" hidden></p>
         <footer>
