@@ -1,4 +1,4 @@
-import { conversationReplyFormat } from '../apps/gateway/src/agents/opencode';
+import { conversationReplyFormat } from '../packages/gateway/src/agents/opencode';
 
 type Prompt = { id: string; text: string; delivery: string };
 type Session = {
@@ -78,7 +78,7 @@ export function openCodeFixture(serverName: string, authorization?: string) {
         return Response.json({ data: ordered.slice(offset, offset + limit),
           cursor: { next: offset + limit < ordered.length ? String(offset + limit) : null } });
       }
-      const instructionPath = url.pathname.match(/^\/api\/experimental\/session\/([^/]+)\/instructions\/entries\/portable-assistant-conversation$/);
+      const instructionPath = url.pathname.match(/^\/api\/experimental\/session\/([^/]+)\/instructions\/entries\/fhone-conversation$/);
       if (req.method === 'PUT' && instructionPath && sessions.has(instructionPath[1])) {
         instructions.set(instructionPath[1], (await req.json() as { value: string }).value);
         return new Response(null, { status: 204 });

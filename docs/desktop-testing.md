@@ -2,7 +2,7 @@
 
 Run this checklist on macOS and Windows. Have a hosted fhone gateway, a paired browser or device to issue a code, and a microphone and speakers or headset ready.
 
-1. [ ] **Build and install.** Run `npm ci` in `apps/desktop`, then run `npm run dist:mac` on macOS or `npm run dist:win` on Windows. Install from `apps/desktop/dist/` and launch fhone. On macOS, check signing and any Gatekeeper prompt. On Windows, check the installer and any SmartScreen prompt.
+1. [ ] **Build and install.** Run `npm ci` in `packages/desktop`, then run `npm run dist:mac` on macOS or `npm run dist:win` on Windows. Install from `packages/desktop/dist/` and launch fhone. On macOS, check signing and any Gatekeeper prompt. On Windows, check the installer and any SmartScreen prompt.
 2. [ ] **Connect and pair.** Enter your gateway address. Get a pairing code from **Settings → Devices** on a paired device, then enter it in fhone. Right-click the tray icon, choose **Quit fhone**, and relaunch. Confirm the app opens without asking for another code.
 3. [ ] **Check the tray controls.** Click the menu-bar or tray icon to show and hide the window. Confirm it opens fully on screen and the window’s close button hides it. Right-click the icon and toggle **Keep on top**. Switch to another app to confirm the pin works.
 4. [ ] **Check audio and permissions.** Start a conversation, allow microphone access, and ask for a longer reply. Confirm you can hear it on your speakers or headset. Speak over the reply and confirm playback stops. Disable microphone access in your system privacy settings, confirm fhone reports the problem, then re-enable it and repeat the voice check.

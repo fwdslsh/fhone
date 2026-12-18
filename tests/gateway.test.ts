@@ -2,10 +2,10 @@ import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { createGateway } from '../apps/gateway/src/main';
-import { loadConfig, standaloneConfig, type Config } from '../apps/gateway/src/config';
-import { Store } from '../apps/gateway/src/store';
-import { openVad } from '../apps/gateway/src/providers/audio';
+import { createGateway } from '../packages/gateway/src/main';
+import { loadConfig, standaloneConfig, type Config } from '../packages/gateway/src/config';
+import { Store } from '../packages/gateway/src/store';
+import { openVad } from '../packages/gateway/src/providers/audio';
 import { encodeAudio, stream, type OpenCodeSessionHistory, type OpenCodeSessionPage } from '../packages/protocol/src/index';
 import { TestSocket } from './socket';
 import { openCodeFixture } from './opencode-fixture';
@@ -15,7 +15,7 @@ let dbPath: string;
 let store: Store;
 let gateway: ReturnType<typeof createGateway>;
 let config: Config;
-const webRoot = 'apps/web/dist';
+const webRoot = 'packages/web/dist';
 const sockets: TestSocket[] = [];
 const connect = (token: string, lastSeq = 0, instanceId?: string) => {
   const socket = new TestSocket(gateway.server.url, token, lastSeq, instanceId);
@@ -109,7 +109,7 @@ test('configures a fresh gateway with OpenCode and separate speech endpoints and
 });
 
 beforeEach(async () => {
-  config = await loadConfig('config.mock.yaml');
+  config = await loadConfig('tests/config.mock.yaml');
   directory = mkdtempSync(join(tmpdir(), 'assistant-tests-'));
   dbPath = join(directory, 'assistant.sqlite');
   store = new Store(dbPath);
@@ -278,7 +278,7 @@ test('rejects OpenCode 1.x before calling its session APIs', async () => {
       return Response.json({ version: '1.18.25', pid: 1, urls: [], paths: { tmp: '/tmp' } });
     }
   });
-  const { OpenCodeAgent } = await import('../apps/gateway/src/agents/opencode');
+  const { OpenCodeAgent } = await import('../packages/gateway/src/agents/opencode');
   const agent = new OpenCodeAgent('old', { type: 'opencode', url: remote.url.href, username: 'opencode' });
   try {
     await expect(agent.listAgents('/work')).rejects.toThrow('OpenCode 2.x required');
@@ -290,7 +290,7 @@ test('rejects OpenCode 1.x before calling its session APIs', async () => {
 });
 
 test('preserves a Guardian credential’s available permission decisions', async () => {
-  const { GuardianAgent } = await import('../apps/gateway/src/agents/guardian');
+  const { GuardianAgent } = await import('../packages/gateway/src/agents/guardian');
   const { server, calls } = await guardianFixture();
   const agent = new GuardianAgent('guardian', { type: 'guardian', url: new URL('/mcp', server.url).href, token: 'fixture-only' });
   const task = {
@@ -613,9 +613,9 @@ test('routes profiles to distinct OpenCode instances and keeps one native sessio
 }, 20_000);
 
 test('barge-in clears buffered playback and sends transcribed corrections to the same conversation', async () => {
-  const { ModularSession } = await import('../apps/gateway/src/providers/modular');
-  const { defaultProfile } = await import('../apps/gateway/src/config');
-  const events: import('../apps/gateway/src/contracts').VoiceEvent[] = [];
+  const { ModularSession } = await import('../packages/gateway/src/providers/modular');
+  const { defaultProfile } = await import('../packages/gateway/src/config');
+  const events: import('../packages/gateway/src/contracts').VoiceEvent[] = [];
   const requests: { path: string; model: string; voice?: string; input?: string }[] = [];
   const prompts: string[] = [];
   const secondPrompt = Promise.withResolvers<void>();

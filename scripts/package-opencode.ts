@@ -2,8 +2,8 @@ import { cp, mkdir, mkdtemp, readFile, readdir, rename, rm } from 'node:fs/promi
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 
-const source = resolve(import.meta.dir, '../apps/opencode-plugin');
-const gateway = resolve(import.meta.dir, '../apps/gateway');
+const source = resolve(import.meta.dir, '../packages/opencode-plugin');
+const gateway = resolve(import.meta.dir, '../packages/gateway');
 const output = join(source, 'dist');
 const manifest = JSON.parse(await readFile(join(source, 'package.json'), 'utf8')) as { name: string; version: string };
 const requireFromGateway = createRequire(join(gateway, 'package.json'));
@@ -50,11 +50,11 @@ try {
   if (!build.success) throw new AggregateError(build.logs, 'fhone OpenCode plugin build failed');
   await Promise.all([
     cp(resolve(source, '../../LICENSE'), join(bundle, 'LICENSE')),
-    cp(resolve(source, '../../THIRD_PARTY_NOTICES.md'), join(bundle, 'THIRD_PARTY_NOTICES.md')),
+    cp(resolve(source, '../../docs/licenses.md'), join(bundle, 'docs/licenses.md')),
     cp(join(source, 'package.json'), join(bundle, 'package.json')),
     cp(join(source, 'README.md'), join(bundle, 'README.md')),
     cp(join(source, 'notices'), join(bundle, 'notices'), { recursive: true }),
-    cp(resolve(import.meta.dir, '../apps/web/dist'), join(bundle, 'web'), { recursive: true }),
+    cp(resolve(import.meta.dir, '../packages/web/dist'), join(bundle, 'web'), { recursive: true }),
     cp(join(gateway, 'models'), join(bundle, 'models'), { recursive: true }),
     ...['ort-wasm-simd-threaded.mjs', 'ort-wasm-simd-threaded.wasm'].map(file => cp(join(ort, file), join(runtime, file)))
   ]);

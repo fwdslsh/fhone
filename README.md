@@ -4,13 +4,13 @@
 
 ## Start fhone
 
-Choose one gateway for your devices. Use the [OpenCode server plugin](apps/opencode-plugin/README.md) to host fhone in an existing OpenCode 2 service, the [standalone Bun service](deployment/README.md#run-without-docker) for a local process, or Docker for a container.
+Host the gateway once for your devices. Use Docker Compose or the [OpenCode server plugin](packages/opencode-plugin/README.md) for an existing OpenCode 2 server.
 
-Have an OpenCode 2 server address and credentials ready. For voice, supply OpenAI-compatible transcription and speech endpoints. [Deployment](deployment/README.md#service-requirements) lists the required audio formats.
+Have an OpenCode 2 server address and credentials ready. For voice, supply OpenAI-compatible transcription and speech endpoints. [Deployment](docs/deployment.md#service-requirements) lists the required audio formats.
 
 ### Docker launcher
 
-Install Docker with Compose and start it. From the downloaded project or setup package, double-click **Start fhone.command** on macOS or **Start fhone.cmd** on Windows. On Linux, run this command.
+Install Docker with Compose and start it. From the downloaded project or setup package, double-click **start-fhone.command** on macOS or **start-fhone.cmd** on Windows. On Linux, run this command.
 
 ```sh
 ./setup.sh
@@ -20,14 +20,14 @@ The launcher opens a browser wizard when fhone is ready. Choose **Pair this brow
 
 Run `./setup.sh --no-open` for manual setup or `./setup.sh pair` for a fresh code. After pairing your first device, use **Settings → Devices** to add another. The default address is [localhost:4174](http://localhost:4174/). If the port is occupied, run `FHONE_PORT=4175 ./setup.sh`.
 
-See [Start fhone](deployment/getting-started.md) for Windows instructions. [Deployment](deployment/README.md) covers unattended setup, packaging a release, and serving the app to other devices over HTTPS.
+See [Start fhone](docs/setup.md) for Windows instructions. [Deployment](docs/deployment.md) covers unattended setup, packaging a release, and serving the app to other devices over HTTPS.
 
 ## macOS menu bar and Windows system tray
 
 Build the desktop client from this checkout on the target operating system using Node.js 22.12 or newer.
 
 ```sh
-cd apps/desktop
+cd packages/desktop
 npm ci
 npm run dist:mac  # macOS disk image in dist/
 npm run dist:win  # Windows installer in dist/
@@ -46,7 +46,7 @@ Follow the [desktop testing checklist](docs/desktop-testing.md) on macOS and Win
 The fhone widget embeds the gateway's web app in Qt WebEngine. Plasma supplies the desktop or panel placement, shortcuts, and native notifications. The hosted gateway provides pairing and profiles and connects to OpenCode and the voice services.
 
 ```sh
-kpackagetool6 --type Plasma/Applet --install ./apps/kde/package
+kpackagetool6 --type Plasma/Applet --install ./packages/kde/package
 ```
 
 Add **fhone** under **Add Widgets**, set **Gateway URL** to your hosted HTTPS origin, and pair it. The widget needs Qt WebEngine 6.8 or later and the Qt WebChannel, Kirigami, and KNotifications QML modules. **Reload Assistant** is available under **Settings → Devices** and from the Plasma context menu.
@@ -88,4 +88,4 @@ bun run test:browser
 
 See [testing](docs/testing.md) for the plugin, native clients, and checks that require real audio devices.
 
-fhone is licensed under the [MIT License](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md) and [security reporting](SECURITY.md).
+fhone is licensed under the [MIT License](LICENSE). See [third-party notices](docs/licenses.md) and [security reporting](SECURITY.md).

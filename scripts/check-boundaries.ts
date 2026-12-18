@@ -2,7 +2,7 @@ import ts from 'typescript';
 import { isBuiltin } from 'node:module';
 import { resolve, sep } from 'node:path';
 
-const roots = [resolve('apps/web'), resolve('packages/protocol')];
+const roots = [resolve('packages/web'), resolve('packages/protocol')];
 let failures = 0;
 function report(path: string, source: ts.SourceFile, node: ts.Node, message: string) {
   const line = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
@@ -10,7 +10,7 @@ function report(path: string, source: ts.SourceFile, node: ts.Node, message: str
   failures++;
 }
 
-for (const directory of ['apps/web', 'packages/protocol']) {
+for (const directory of ['packages/web', 'packages/protocol']) {
   for await (const path of new Bun.Glob(`${directory}/**/*.{ts,js,mjs,svelte}`).scan('.')) {
     if (/(?:^|\/)(?:node_modules|dist)\//.test(path) || /vite\.config\./.test(path)) continue;
     let contents = await Bun.file(path).text();

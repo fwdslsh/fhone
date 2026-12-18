@@ -1,5 +1,5 @@
 services:
-  converse:
+  fhone:
     build: .
     image: "${FHONE_IMAGE:-fhone:local}"
     init: true
@@ -8,8 +8,8 @@ services:
     environment:
       ASSISTANT_ORIGIN: "${ASSISTANT_ORIGIN:-}"
     volumes:
-      - converse-data:/data
+      - fhone-data:/data
     restart: unless-stopped
 
 volumes:
-  converse-data:
+  fhone-data:

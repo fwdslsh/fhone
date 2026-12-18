@@ -4,6 +4,7 @@
 data
 .env*
 config.local.yaml
+compose.override.yaml
 playwright-report
 test-results
 .playwright

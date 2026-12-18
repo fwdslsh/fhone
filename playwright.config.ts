@@ -14,7 +14,7 @@ export default defineConfig({
     { name: 'phone', use: { ...devices['Pixel 7'] } }
   ],
   webServer: {
-    command: 'bun scripts/browser-server.ts',
+    command: 'bun tests/browser/server.ts',
     url: 'http://localhost:4184/readyz',
     reuseExistingServer: false,
     timeout: 15_000

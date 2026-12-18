@@ -14,8 +14,9 @@
         "zod": "4.6.7",
       },
     },
-    "apps/gateway": {
+    "packages/gateway": {
       "name": "@assistant/gateway",
+      "version": "0.0.1",
       "dependencies": {
         "@assistant/protocol": "workspace:*",
         "@modelcontextprotocol/client": "2.5.0",
@@ -25,8 +26,16 @@
         "zod": "4.6.7",
       },
     },
-    "apps/web": {
+    "packages/protocol": {
+      "name": "@assistant/protocol",
+      "version": "0.0.1",
+      "dependencies": {
+        "zod": "4.6.7",
+      },
+    },
+    "packages/web": {
       "name": "@assistant/web",
+      "version": "0.0.1",
       "dependencies": {
         "@assistant/protocol": "workspace:*",
         "svelte": "5.57.3",
@@ -35,12 +44,6 @@
         "@sveltejs/vite-plugin-svelte": "7.3.1",
         "svelte-check": "4.7.8",
         "vite": "8.3.7",
-      },
-    },
-    "packages/protocol": {
-      "name": "@assistant/protocol",
-      "dependencies": {
-        "zod": "4.6.7",
       },
     },
   },
@@ -53,11 +56,11 @@
   "packages": {
     "@ai-sdk/provider": ["@ai-sdk/provider@3.0.8", "", { "dependencies": { "json-schema": "^0.4.0" } }, "sha512-oGMAgGoQdBXbZqNG0Ze56CHjDZ1IDYOwGYxYjO5KLSlz5HiNQ9udIXsPZ61VWaHGZ5XW/jyjmr6t2xz2jGVwbQ=="],
 
-    "@assistant/gateway": ["@assistant/gateway@workspace:apps/gateway"],
+    "@assistant/gateway": ["@assistant/gateway@workspace:packages/gateway"],
 
     "@assistant/protocol": ["@assistant/protocol@workspace:packages/protocol"],
 
-    "@assistant/web": ["@assistant/web@workspace:apps/web"],
+    "@assistant/web": ["@assistant/web@workspace:packages/web"],
 
     "@aws-crypto/crc32": ["@aws-crypto/crc32@5.2.0", "", { "dependencies": { "@aws-crypto/util": "^5.2.0", "@aws-sdk/types": "^3.222.0", "tslib": "^2.6.2" } }, "sha512-nLbCWqQNgUiwwtFsen1AdzAtvuLRsQS8rYgMuxCrdKf9kOssamGLuPwyTY9wyYblNr9+1XM8v6zoDTPPSIeANg=="],
 

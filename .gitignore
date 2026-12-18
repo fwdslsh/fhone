@@ -6,6 +6,7 @@ playwright-report/
 test-results/
 .env*
 config.local.yaml
+compose.override.yaml
 *.sqlite
 *.sqlite-shm
 *.sqlite-wal

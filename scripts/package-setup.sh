@@ -11,17 +11,17 @@ fi
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
-bundle="$stage/fhone Setup"
-mkdir -p "$bundle/deployment"
-cp -p "$root/setup.sh" "$root/Start fhone.command" "$root/Start fhone.cmd" "$root/compose.yaml" "$root/config.standalone.example.yaml" "$bundle/"
-cp -p "$root/deployment/preconfigured.compose.yaml" "$bundle/deployment/"
-cp -p "$root/LICENSE" "$root/THIRD_PARTY_NOTICES.md" "$bundle/"
-cp "$root/deployment/getting-started.md" "$bundle/Start Here.md"
+bundle="$stage/fhone-setup"
+mkdir -p "$bundle/docs"
+cp -p "$root/setup.sh" "$root/start-fhone.command" "$root/start-fhone.cmd" "$root/compose.yaml" "$root/config.standalone.example.yaml" "$bundle/"
+cp -p "$root/LICENSE" "$bundle/"
+cp -p "$root/docs/setup.md" "$bundle/README.md"
+cp -p "$root/docs/deployment.md" "$root/docs/licenses.md" "$bundle/docs/"
 if [[ "$image" == --source ]]; then
-  git -C "$root" archive HEAD Dockerfile .dockerignore package.json bun.lock tsconfig.json apps/gateway apps/web packages/protocol |
+  git -C "$root" archive HEAD Dockerfile .dockerignore package.json bun.lock tsconfig.json packages/gateway packages/web packages/protocol |
     tar -xf - -C "$bundle"
 else
   printf '%s\n' "$image" > "$bundle/fhone-image"
 fi
-(cd "$stage" && zip -qr 'fhone Setup.zip' 'fhone Setup')
-mv -- "$stage/fhone Setup.zip" "$output"
+(cd "$stage" && zip -qr fhone-setup.zip fhone-setup)
+mv -- "$stage/fhone-setup.zip" "$output"

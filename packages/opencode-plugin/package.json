@@ -1,0 +1,11 @@
+{
+  "name": "fhone-opencode-plugin",
+  "version": "0.0.1",
+  "description": "Host the fhone gateway inside an OpenCode 2 server",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./runtime/gateway/index.js"
+  },
+  "files": ["runtime", "models", "web", "notices", "README.md", "docs/licenses.md"]
+}
