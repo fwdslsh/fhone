@@ -2,7 +2,7 @@
 
 This server plugin runs the fhone gateway inside a Bun-based OpenCode 2 server. It serves the fhone web app and uses the existing speech-to-text and text-to-speech endpoints. The packaged install was tested with OpenCode 2.2.6 on Linux.
 
-Use **Use local OpenCode** in desktop setup or `./setup.sh opencode --config FILE` to install and configure the plugin. See [setup](https://github.com/fwdslsh/fhone/blob/main/docs/setup.md#terminal) for the config format. Guided setup starts the gateway locally on port 4175.
+Choose **OpenCode on this computer** in desktop setup or `./setup.sh opencode --config FILE` to install and configure the plugin. See [setup](https://github.com/fwdslsh/fhone/blob/main/docs/setup.md#terminal) for the config format. Guided setup starts the gateway locally on port 4175.
 
 ## Install manually
 
@@ -10,9 +10,9 @@ Extract `fhone-opencode-plugin-<version>.tgz` and move its `package` folder into
 
 ## Ask OpenCode to set up fhone
 
-1. Install the fhone desktop app and open an OpenCode session. Say **Set up fhone** and click **Open fhone setup**. If your OpenCode client can’t open app links, launch fhone and choose **Use local OpenCode**.
+1. Install the fhone desktop app and open an OpenCode session. Say **Set up fhone** and click **Open fhone setup**. If your OpenCode client can’t open app links, launch fhone and choose the OpenCode option under **Use something I already run**.
 2. Fhone selects the current local OpenCode service. For a remote service, enter its reachable OpenCode address and password in the setup window. Fhone checks that it’s the instance that opened setup.
-3. Enter the speech service details, choose a voice, and select **Test voice**. When the checks pass, select **Finish**. Fhone saves the default voice profile and opens the paired desktop client. Existing profiles keep their settings.
+3. Enter the speech service details, choose a voice, and select **Test and preview**. When the checks pass, select **Finish**. Fhone saves the default voice profile and opens the paired desktop client. Existing profiles keep their settings.
 4. For a phone, choose **Pair phone…** from the fhone tray or menu-bar icon. Use an HTTPS gateway address the phone can reach.
 
 ## Pair a device

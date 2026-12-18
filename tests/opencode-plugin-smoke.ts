@@ -227,8 +227,10 @@ async function finishSetup(upstream: string, instanceId: string, link: string) {
   try {
     const setup = await app.firstWindow();
     await expect(setup.getByText('OpenCode connected at', { exact: false })).toBeVisible();
-    await expect(setup.getByRole('radio', { name: 'Set up Docker' })).toBeHidden();
+    await expect(setup.getByRole('radio', { name: 'Docker gateway' })).toBeHidden();
     await expect(setup.getByLabel('OpenCode address')).toBeHidden();
+    const nextStep = setup.getByRole('button', { name: 'Continue', exact: true });
+    await nextStep.click();
     await setup.getByLabel('Transcription base URL').fill(endpoint.url);
     await setup.getByLabel('Transcription model ID').fill(endpoint.model);
     await setup.getByLabel('Transcription API key').fill(testKey);
@@ -236,9 +238,10 @@ async function finishSetup(upstream: string, instanceId: string, link: string) {
     await setup.getByLabel('Speech model ID').fill(endpoint.model);
     await setup.getByLabel('Speech API key').fill(testKey);
     await setup.getByLabel('Default voice ID').fill(draft.voice);
+    await nextStep.click();
     const finish = setup.getByRole('button', { name: 'Finish', exact: true });
     await expect(finish).toBeDisabled();
-    await setup.getByRole('button', { name: 'Test voice' }).click();
+    await setup.getByRole('button', { name: 'Test and preview' }).click();
     await expect(setup.getByText('Transcription verified.')).toBeVisible();
     await expect(setup.locator('audio')).toHaveAttribute('src', /^blob:/);
     await expect(setup.getByText(testKey, { exact: false })).toHaveCount(0);
@@ -258,11 +261,40 @@ async function finishSetup(upstream: string, instanceId: string, link: string) {
     await expect(voice.getByRole('heading', { name: 'Paired devices' })).toBeVisible();
     const reopened = app.waitForEvent('window');
     await app.evaluate(({ app }, launch) => app.emit('second-instance', {}, [launch]), link);
-    await (await reopened).getByRole('button', { name: 'Open fhone', exact: true }).click();
+    const wizard = await reopened;
+    await wizard.getByRole('button', { name: 'Continue', exact: true }).click();
+    await wizard.getByRole('button', { name: 'Open fhone', exact: true }).click();
     await expect(voice.getByRole('button', { name: 'Start conversation' })).toBeEnabled();
     expect(await pairedDevices()).toBe(1);
   } finally {
     await app.close();
+  }
+
+  const remote = await _electron.launch({ executablePath: electron, args: [resolve('packages/desktop')],
+    env: { ...env, XDG_CONFIG_HOME: join(temporary, 'remote-desktop') } });
+  try {
+    const wizard = await remote.firstWindow();
+    const next = wizard.getByRole('button', { name: 'Continue', exact: true });
+    await wizard.getByRole('radio', { name: 'Use something I already run' }).check();
+    await next.click();
+    await wizard.getByRole('radio', { name: 'OpenCode on another computer' }).check();
+    await next.click();
+    await wizard.getByLabel('OpenCode address').fill(upstream);
+    await wizard.getByLabel('OpenCode password').fill('incorrect-password');
+    const connect = wizard.getByRole('button', { name: 'Connect to OpenCode' });
+    await connect.click();
+    await expect(wizard.getByRole('alert')).toContainText('OpenCode rejected the connection');
+    await expect(wizard.getByLabel('OpenCode address')).toHaveValue(upstream);
+    const registration = await Bun.file(join(state, 'opencode', 'service.json')).json() as { password: string };
+    await wizard.getByLabel('OpenCode password').fill(registration.password);
+    await connect.click();
+    await expect(wizard.getByRole('heading', { name: 'Ready to connect' })).toBeVisible();
+    await expect(wizard.getByRole('button', { name: 'Test and preview' })).toBeHidden();
+    const opened = remote.waitForEvent('window');
+    await wizard.getByRole('button', { name: 'Open fhone', exact: true }).click();
+    await expect((await opened).getByRole('button', { name: 'Start conversation' })).toBeEnabled();
+  } finally {
+    await remote.close();
   }
 }
 
@@ -284,7 +316,8 @@ The agent’s link opened the fhone setup window for the disposable OpenCode ins
   Transcription and speech API key    ${testKey}
   Default voice ID                    setup-voice
 
-Select Test voice, then Finish. Fhone should open Voice already paired.
+Select Continue, enter those values, then select Continue, Test and preview, and Finish.
+Fhone should open Voice already paired.
 ${sample?.length ? 'The preview uses a local synthesized test phrase.' : 'The preview uses a brief tone.'}
 You can also type a message in Transcript or try your microphone. The fixture
 returns canned text so you can verify the flow without connecting a real provider.

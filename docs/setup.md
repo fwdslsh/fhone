@@ -19,23 +19,21 @@ Each release includes a `SHA256SUMS` file. The macOS and Windows builds may prom
 ## Desktop app
 
 1. Download your platform’s desktop app. On macOS, open the DMG and drag fhone to Applications. On Windows, run the installer. On Linux, make the AppImage executable and open it. For a source build, see [desktop clients](clients.md).
-2. Open fhone and choose a gateway.
+2. Choose **Use something I already run** or **Set up a new gateway**, then select the option that matches your setup.
 
-   | Choice | What you need |
+   | If you have | Choose |
    | --- | --- |
-   | Run on this computer | An [OpenCode Console API key](https://opencode.ai/console) from a workspace with pay-as-you-go credits. The desktop app includes OpenCode and the fhone gateway. |
-   | Connect existing | The gateway address and, for a new device, a pairing code from its host or another paired device. |
-   | Set up Docker | Docker running with Compose, an OpenCode 2 server the container can reach, and your speech services. |
-   | Use local OpenCode | OpenCode 2 installed on this computer and your speech services. Setup installs the plugin and restarts the local OpenCode background service. |
+   | A fhone URL or pairing code | **fhone gateway**. Enter the address and, if needed, a code from a paired device or the gateway host. |
+   | OpenCode 2 installed here | **OpenCode on this computer**. Fhone can install its plugin and restart the OpenCode background service during setup. |
+   | An OpenCode 2 server with the fhone plugin | **OpenCode on another computer**. Enter the OpenCode server’s HTTPS address and password. |
+   | A desktop that needs its own OpenCode and gateway | **Dedicated OpenCode**. The app includes both. Use an [OpenCode Console key](https://opencode.ai/console) with pay-as-you-go credits or your own speech services. |
+   | Docker Compose and a reachable OpenCode 2 server | **Docker gateway**. Fhone hosts the gateway in Docker and connects to the OpenCode server you enter. |
 
+3. Follow the connection check. For a new voice setup, enter your speech settings, select **Continue**, then **Test and preview**. Select **Finish** when the checks pass. Docker and a fresh local OpenCode plugin installation open the pairing screen with the code filled in.
 
-For **Run on this computer**, enter your key, select **Test and preview**, then **Finish**. Fhone pairs the desktop automatically. Select **Use my own speech services** to enter separate endpoints and optionally connect an OpenAI chat model with an API key. Dedicated OpenCode runs while fhone is in the tray and keeps its settings, sessions, and pairing in the desktop app’s data folder. It can run alongside an existing OpenCode 1.x or 2.x installation. To pair a phone with this desktop, see [experimental phone access](desktop-phone-access.md).
+Voice endpoints can include a prefix such as `/v1`. Use **Find models** and **Find voices** to load provider suggestions. Dedicated OpenCode can run alongside another OpenCode installation. To share it with a phone, use **Advanced** on the last step. [Experimental phone access](desktop-phone-access.md)
 
-For Docker or a local OpenCode installation, follow the host check, then enter your transcription and speech addresses, including any API prefix such as `/v1`. Use **Find models** and **Find voices** for provider suggestions. Select **Test and preview** to hear a sample and verify transcription. Then select **Set up and connect** and follow the pairing prompt.
-
-Docker runs discovery and testing in a temporary container using the gateway image and network. Local OpenCode setup checks its background service and runs speech testing on the same computer before installing the plugin.
-
-If the plugin is already installed, ask OpenCode **Set up fhone** and open the link it provides. Fhone selects your local OpenCode instance, takes you through the voice test, and pairs the desktop when you select **Finish**. [OpenCode setup](https://github.com/fwdslsh/fhone/tree/main/packages/opencode-plugin#ask-opencode-to-set-up-fhone)
+If the plugin is installed, ask OpenCode **Set up fhone**. The link opens directly at the connection step. A configured gateway skips voice setup and opens already paired. [OpenCode setup](https://github.com/fwdslsh/fhone/tree/main/packages/opencode-plugin#ask-opencode-to-set-up-fhone)
 
 The macOS menu-bar and Windows tray clients are part of the app. KDE users can install the widget with the CLI below or from desktop setup when running it on Plasma.
 
@@ -79,6 +77,6 @@ On KDE Plasma 6, run `./setup.sh widget` and add **fhone** from Plasma’s widge
 
 1. Serve the gateway at an [HTTPS address](deployment.md) reachable from the device.
 2. Open **Settings → Devices** on a paired device, generate a code, and select **Copy pairing link**.
-3. Open the link on the new device and select **Pair device**. In the desktop app, choose **Connect existing** and enter the gateway address and code.
+3. Open the link on the new device and select **Pair device**. In the desktop app, choose **fhone gateway** under **Use something I already run** and enter the gateway address and code.
 
 A code works once and expires after five minutes. Use **Settings → Devices** to revoke a device.

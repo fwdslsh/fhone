@@ -22,6 +22,7 @@ const services = {
 const installLinks = new Map([
   ['docker', 'https://docs.docker.com/compose/install/'],
   ['opencode', 'https://opencode.ai/docs/#install'],
+  ['plugin', 'https://github.com/fwdslsh/fhone/tree/main/packages/opencode-plugin'],
   ['console', 'https://opencode.ai/console'],
   ['phone', 'https://github.com/fwdslsh/fhone/blob/main/docs/desktop-phone-access.md']
 ]);
@@ -181,7 +182,7 @@ function openAssistant(pairingLink, enrollmentCode) {
     const origin = settings.origin;
     void startDedicated().then(() => {
       if (quitting || settings.origin !== origin || !settings.managed) return;
-      if (dedicated.origin !== origin) throw new Error('The dedicated gateway address changed. Select Run on this computer to reconnect.');
+      if (dedicated.origin !== origin) throw new Error('The dedicated gateway address changed. Select Dedicated OpenCode in Gateway setup to reconnect.');
       openAssistant(pairingLink, enrollmentCode);
     }).catch(error => {
       if (!quitting && settings.managed && settings.origin === origin) openSetup(error.message);
@@ -351,8 +352,14 @@ async function start() {
     }
     return { ok: true, installed: connection.setup, message: message ?? `OpenCode connected at ${connection.openCodeOrigin}.` };
   }
+  let setupProbe = 0;
   ipcMain.handle('gateway:requirements', async (event, mode) => {
     ensureSetupSender(event);
+    const probe = ++setupProbe;
+    setupConnection = undefined;
+    if (mode === 'opencode-remote' && !setupInstance) {
+      return { ok: false, remote: true };
+    }
     if (mode === 'managed' && !setupInstance) {
       try {
         const connection = await startDedicated();
@@ -365,13 +372,16 @@ async function start() {
       const window = setup;
       const instance = setupInstance;
       if (instance && dedicated.connection?.instanceId === instance) {
-        setupConnection = dedicated.connection;
-        return setupStatus(await setupConnection.status(), 'Dedicated OpenCode is ready on this computer.');
+        const connection = dedicated.connection;
+        const status = await connection.status();
+        if (setup !== window || probe !== setupProbe) return;
+        setupConnection = { mode, connection };
+        return setupStatus(status, 'Dedicated OpenCode is ready on this computer.');
       }
       const connected = await openCodeSetup(instance).catch(() => undefined);
-      if (setup !== window) return;
+      if (setup !== window || probe !== setupProbe) return;
       if (connected) {
-        setupConnection = connected;
+        setupConnection = { mode, connection: connected };
         return setupStatus(connected);
       }
       setupConnection = undefined;
@@ -381,13 +391,17 @@ async function start() {
   });
   ipcMain.handle('gateway:locate', async (event, remote) => {
     ensureSetupSender(event);
-    if (!setupInstance || setupBusy || typeof remote?.password !== 'string' || !remote.password || remote.password.length > 1000) {
+    if (setupBusy || typeof remote?.password !== 'string' || !remote.password || remote.password.length > 1000) {
       return { ok: false, remote: true, message: 'Enter the OpenCode address and password.' };
     }
     setupBusy = true;
+    ++setupProbe;
+    setupConnection = undefined;
     try {
-      setupConnection = await openCodeSetup(setupInstance, remote);
-      return setupStatus(setupConnection);
+      const connection = await openCodeSetup(setupInstance, remote);
+      const status = setupStatus(connection);
+      if (status.ok) setupConnection = { mode: setupInstance ? 'opencode' : 'opencode-remote', connection };
+      return { ...status, remote: !status.ok };
     } catch (error) {
       return { ok: false, remote: true, message: error.message };
     } finally {
@@ -401,7 +415,7 @@ async function start() {
     setupBusy = true;
     try {
       const managed = mode === 'managed' && !setupInstance;
-      const connection = managed ? await startDedicated() : mode === 'opencode' ? setupConnection : undefined;
+      const connection = managed ? await startDedicated() : mode === setupConnection?.mode ? setupConnection?.connection : undefined;
       if (connection) {
         if (action === 'preview') {
           let speech;
@@ -419,7 +433,7 @@ async function start() {
         });
         return { issue: 'Choose a setup check.' };
       }
-      if (setupInstance) return { issue: 'Connect to the OpenCode instance first.' };
+      if (setupInstance || mode === 'opencode-remote') return { issue: 'Connect to the OpenCode instance first.' };
       return await checkServices(mode, services, action, input, message => {
         if (!window.isDestroyed()) window.webContents.send('gateway:progress', message);
       });
@@ -441,7 +455,8 @@ async function start() {
     let rollbackPhone;
     setupBusy = true;
     try {
-      const connection = dedicatedChoice ? await startDedicated() : choice?.mode === 'opencode' ? setupConnection : undefined;
+      const connection = dedicatedChoice ? await startDedicated()
+        : choice?.mode === setupConnection?.mode ? setupConnection?.connection : undefined;
       const phoneOrigin = dedicatedChoice && choice.phoneOrigin !== undefined ? phoneGatewayOrigin(choice.phoneOrigin) : undefined;
       if (dedicatedChoice) await dedicated.checkPhoneAddress(phoneOrigin, net.fetch);
       if (connection) {
@@ -456,7 +471,7 @@ async function start() {
         if (managed && origin !== dedicated.origin) return 'Dedicated OpenCode returned an unexpected gateway address.';
         enrollmentCode = result.code;
         if (!/^[0-9a-f]{10}$/i.test(enrollmentCode ?? '')) return 'OpenCode did not return a desktop pairing code.';
-      } else if (setupInstance) {
+      } else if (setupInstance || choice?.mode === 'opencode-remote') {
         return 'Connect to the OpenCode instance first.';
       } else if (choice?.mode === 'connect') {
         origin = gatewayOrigin(choice.origin);

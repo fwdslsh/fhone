@@ -1,20 +1,28 @@
 const item = id => document.getElementById(id);
 const form = document.querySelector('form');
-const catalogButtons = Array.from(document.querySelectorAll('[data-catalog]'));
-const helpButtons = Array.from(document.querySelectorAll('[data-help]'));
+const routes = {
+  connect: ['Connect to fhone', 'Enter the address of the fhone gateway you want to use.'],
+  opencode: ['Find your OpenCode installation', 'Fhone checks for OpenCode 2 on this computer.'],
+  'opencode-remote': ['Connect to your OpenCode server', 'Enter the HTTPS address and password for OpenCode 2. The server needs the fhone plugin.'],
+  managed: ['Start dedicated OpenCode', 'Fhone runs its bundled OpenCode 2 in a private workspace.'],
+  docker: ['Connect Docker to OpenCode', 'Fhone checks Docker Compose, then asks for an OpenCode 2 server the container can reach.']
+};
+let step = 'start';
+let mode = '';
+let handoff = false;
+let kde = false;
 let busy = false;
 let checking = false;
 let ready = false;
-let tested = false;
 let installed;
-let handoff = false;
 let needsAddress = false;
 let verification;
+let tested = false;
 let previewUrl;
 let requirementRequest = 0;
 
 function message(id, text) {
-  item(id).textContent = text;
+  item(id).textContent = text ?? '';
   item(id).hidden = !text;
 }
 
@@ -24,47 +32,101 @@ function active(id, visible, disabled = !visible) {
   if (element instanceof HTMLFieldSetElement) element.disabled = disabled;
 }
 
-function currentMode() {
-  return form.elements.mode.value;
+function steps() {
+  const labels = handoff ? [] : ['start', 'route'];
+  labels.push('connection');
+  if (mode !== 'connect') {
+    if (installed !== 'ready') labels.push('voice');
+    labels.push('finish');
+  }
+  return labels;
 }
 
 function updateFields() {
-  const mode = currentMode();
-  const ownGateway = mode !== 'connect';
-  const showForm = ownGateway && ready && installed !== 'ready';
-  const customSpeech = item('custom-speech').checked;
-  const showSpeech = showForm && (mode !== 'managed' || customSpeech);
-  const showAdvanced = mode === 'managed' && ready;
+  const intent = form.elements.intent.value;
+  const connection = step === 'connection';
+  const voice = step === 'voice';
+  const finish = step === 'finish';
+  const hosted = installed === 'ready';
+  const custom = item('custom-speech').checked;
+  const showSpeech = voice && (mode !== 'managed' || custom);
+  const phone = finish && mode === 'managed';
   const auth = item('auth').value;
-  active('requirements', ownGateway);
-  active('remote-opencode', mode === 'opencode' && needsAddress, busy || mode !== 'opencode' || !needsAddress);
-  active('connect', !ownGateway, busy || ownGateway);
-  active('docker', showForm && mode === 'docker', busy || !showForm || mode !== 'docker');
-  active('managed', showForm && mode === 'managed', busy || !showForm || mode !== 'managed');
-  active('console-help', !customSpeech);
-  active('custom-help', customSpeech);
-  item('model-key-label').textContent = customSpeech ? 'OpenAI API key (optional)' : 'OpenCode Console API key';
-  item('model-key').required = !customSpeech;
-  active('opencode', showForm && mode === 'opencode' && !installed);
-  active('basic', mode === 'docker' && auth === 'basic');
-  active('bearer', mode === 'docker' && auth === 'bearer');
+
+  const pages = steps();
+  const number = pages.indexOf(step) + 1;
+  item('step-count').textContent = step === 'start' || step === 'route' ? `Step ${number}` : `Step ${number} of ${pages.length}`;
+  const headings = {
+    start: ['How would you like to set up fhone?', 'Choose what you already have. You can change your choice before connecting.'],
+    route: intent === 'existing'
+      ? ['What are you connecting to?', 'Choose a fhone gateway if you already have a pairing code.']
+      : ['How should fhone run?', 'Use dedicated OpenCode for the simplest desktop setup.'],
+    connection: handoff
+      ? ['Connect to your OpenCode server', 'Fhone will look for the server that opened this setup.']
+      : routes[mode],
+    voice: ['Choose your voice services', mode === 'managed'
+      ? 'Use one OpenCode Console key for chat and speech, or connect your own speech services.'
+      : 'Choose the services that transcribe your speech and read replies aloud.'],
+    finish: [hosted ? 'Ready to connect' : 'Test and finish', hosted
+      ? 'Fhone is already set up on this gateway. Open the app to start a conversation.'
+      : 'Play a short sample and check that your speech services work before finishing.']
+  };
+  const [title, description] = headings[step];
+  item('step-title').textContent = title;
+  item('intro').textContent = description;
+
+  active('start', step === 'start');
+  active('existing', step === 'route' && intent === 'existing');
+  active('new', step === 'route' && intent === 'new');
+  active('connection-step', connection);
+  active('connect', connection && mode === 'connect', !connection || mode !== 'connect' || busy);
+  active('requirements', connection && mode !== 'connect' && (checking || !needsAddress));
+  active('remote-opencode', connection && needsAddress, !connection || !needsAddress || busy);
+  active('docker', connection && mode === 'docker' && ready, !connection || mode !== 'docker' || !ready || busy);
+  active('opencode', connection && mode === 'opencode' && ready && !installed);
+  active('basic', connection && mode === 'docker' && auth === 'basic');
+  active('bearer', connection && mode === 'docker' && auth === 'bearer');
+  item('retry').hidden = checking || needsAddress || (ready && mode !== 'opencode-remote');
+  item('retry').disabled = busy;
+  item('retry').textContent = ready ? 'Use a different server' : 'Check again';
+  for (const button of document.querySelectorAll('#requirements [data-help]')) {
+    button.hidden = checking || ready || button.dataset.help !== mode;
+  }
+
+  active('voice-step', voice);
+  active('managed', voice && mode === 'managed', !voice || mode !== 'managed' || busy);
+  active('console-help', !custom);
+  active('custom-help', custom);
+  item('model-key-label').textContent = custom ? 'OpenAI API key (optional)' : 'OpenCode Console API key';
+  item('model-key').required = !custom;
   active('speech', showSpeech);
   for (const section of item('speech').querySelectorAll('fieldset')) section.disabled = !showSpeech || busy;
-  active('advanced', showAdvanced);
-  active('phone-access', showAdvanced, !showAdvanced || busy);
-  active('phone-settings', showAdvanced && item('allow-phone').checked);
-  for (const button of helpButtons) button.hidden = checking || ready || button.dataset.help !== mode;
-  item('retry').hidden = needsAddress;
-  item('retry').disabled = checking || busy;
-  item('modes').hidden = handoff;
-  item('modes').disabled = busy;
+  active('finish-step', finish);
+  active('advanced', phone);
+  active('phone-access', phone, !phone || busy);
+  active('phone-settings', phone && item('allow-phone').checked);
+  active('widget-options', kde && !handoff && (finish || (connection && mode === 'connect')));
   item('widget').disabled = busy;
-  item('test').hidden = !showForm;
+  item('back').hidden = number === 1;
+  item('back').disabled = busy;
+  item('test').hidden = !finish || hosted;
   item('test').disabled = busy;
-  item('test').textContent = installed && mode === 'opencode' ? 'Test voice' : 'Test and preview';
-  item('submit').textContent = installed === 'ready' ? mode === 'managed' ? 'Save and open fhone' : 'Open fhone'
-    : installed ? 'Finish' : ownGateway ? 'Set up and connect' : 'Connect';
-  item('submit').disabled = busy || (ownGateway && (!ready || (installed !== 'ready' && !tested)));
+  item('submit').textContent = connection && mode === 'connect' ? 'Connect'
+    : connection && needsAddress ? 'Connect to OpenCode'
+      : finish ? hosted ? mode === 'managed' ? 'Save and open fhone' : 'Open fhone' : 'Finish'
+        : 'Continue';
+  item('submit').disabled = busy || checking || (step === 'start' && !intent) ||
+    (step === 'route' && !form.elements[intent].value) ||
+    (connection && mode !== 'connect' && !ready && !needsAddress) || (finish && !hosted && !tested);
+}
+
+function go(next) {
+  step = next;
+  message('error', '');
+  message('status', '');
+  updateFields();
+  item('step-body').scrollTop = 0;
+  item('step-title').focus();
 }
 
 function resetTest() {
@@ -81,7 +143,6 @@ function resetTest() {
 
 async function requirements() {
   const request = ++requirementRequest;
-  const mode = currentMode();
   checking = mode !== 'connect';
   ready = false;
   installed = undefined;
@@ -89,13 +150,12 @@ async function requirements() {
   resetTest();
   updateFields();
   if (mode === 'connect') return;
-  message('requirement-status', mode === 'managed' ? 'Starting dedicated OpenCode…' : 'Checking this computer…');
+  message('requirement-status', mode === 'managed' ? 'Starting dedicated OpenCode…' : 'Checking the connection…');
   try {
     const result = await window.gatewaySetup.requirements(mode);
-    if (request !== requirementRequest) return;
-    showRequirements(result);
+    if (request === requirementRequest) showRequirements(result);
   } catch {
-    if (request === requirementRequest) message('requirement-status', 'Could not check this computer. Try again.');
+    if (request === requirementRequest) message('requirement-status', 'Could not check the connection. Try again.');
   } finally {
     if (request === requirementRequest) {
       checking = false;
@@ -110,7 +170,6 @@ function showRequirements(result) {
   needsAddress = result.remote === true;
   item('proxy-target').value = result.proxyTarget ?? '';
   message('requirement-status', result.message);
-  updateFields();
 }
 
 async function run(action, start, success = '') {
@@ -177,70 +236,65 @@ function showTest(result) {
 }
 
 window.gatewaySetup.onProgress(text => message('status', text));
-window.gatewaySetup.read().then(({ origin, managed, phoneOrigin, issue, kde, handoff: fromOpenCode }) => {
+window.gatewaySetup.read().then(({ origin, managed, phoneOrigin, issue, kde: hasKde, handoff: fromOpenCode }) => {
   handoff = fromOpenCode;
-  if (handoff) {
-    form.elements.mode.value = 'opencode';
-    item('intro').textContent = 'Set up fhone for your OpenCode instance.';
-  } else if (managed) form.elements.mode.value = 'managed';
+  kde = hasKde;
+  if (managed) {
+    form.elements.intent.value = 'new';
+    form.elements.new.value = 'managed';
+  } else if (origin) {
+    form.elements.intent.value = 'existing';
+    form.elements.existing.value = 'connect';
+  }
   item('origin').value = origin;
   item('allow-phone').checked = Boolean(phoneOrigin);
   item('phone-origin').value = phoneOrigin ?? '';
   item('advanced').open = Boolean(phoneOrigin);
-  item('widget').hidden = handoff || !kde;
+  if (handoff) {
+    mode = 'opencode';
+    go('connection');
+    void requirements();
+  } else if (issue && origin && !managed) {
+    mode = 'connect';
+    go('connection');
+  } else updateFields();
   message('error', issue);
-  updateFields();
-  if (handoff || managed) void requirements();
-}).catch(() => message('error', 'Gateway settings are unavailable. Close and reopen this window.'));
+}).catch(() => message('error', 'Setup is unavailable. Close and reopen this window.'));
 
+item('back').addEventListener('click', () => {
+  const pages = steps();
+  const previous = pages[pages.indexOf(step) - 1];
+  if (checking) {
+    ++requirementRequest;
+    checking = false;
+  }
+  item('preview').pause();
+  go(previous);
+});
 item('retry').addEventListener('click', () => void requirements());
-item('remote-connect').addEventListener('click', () => {
-  if (!item('remote-url').reportValidity() || !item('remote-password').reportValidity()) return;
-  const remote = { url: item('remote-url').value, password: item('remote-password').value };
-  void run(async () => {
-    const result = await window.gatewaySetup.locate(remote);
-    showRequirements(result);
-    if (result.ok) item('remote-password').value = '';
-  }, 'Connecting to OpenCode…');
-});
-item('modes').addEventListener('change', () => {
-  message('error', '');
-  message('status', '');
-  message('catalog-status', '');
-  for (const target of ['stt', 'tts', 'voices']) item(`${target}-choices`).replaceChildren();
-  void requirements();
-});
 
 form.addEventListener('input', event => {
-  if (event.target.name === 'mode' || currentMode() === 'connect') return;
   const id = event.target.id;
-  if (id === 'allow-phone' || id === 'phone-origin') {
-    updateFields();
-    return;
+  if (step === 'voice' || id === 'opencode-url' || id === 'username' || id === 'password' || id === 'opencode-token' || id === 'auth') {
+    if (['stt-url', 'stt-token'].includes(id)) item('stt-choices').replaceChildren();
+    if (['tts-url', 'tts-token'].includes(id)) item('tts-choices').replaceChildren();
+    if (['tts-url', 'tts-token', 'tts-model'].includes(id)) item('voices-choices').replaceChildren();
+    if (id.endsWith('-url') || id.endsWith('-token')) message('catalog-status', '');
+    resetTest();
   }
-  if (['stt-url', 'stt-token'].includes(id)) item('stt-choices').replaceChildren();
-  if (['tts-url', 'tts-token'].includes(id)) item('tts-choices').replaceChildren();
-  if (['tts-url', 'tts-token', 'tts-model'].includes(id)) item('voices-choices').replaceChildren();
-  if (id.endsWith('-url') || id.endsWith('-token')) message('catalog-status', '');
-  resetTest();
   updateFields();
 });
 
-for (const button of helpButtons) {
+for (const button of document.querySelectorAll('[data-help], #console, #phone-help')) {
   button.addEventListener('click', () => {
-    window.gatewaySetup.installHelp(button.dataset.help).catch(() => message('error', 'Could not open the instructions.'));
+    window.gatewaySetup.installHelp(button.dataset.help ?? (button.id === 'console' ? 'console' : 'phone'))
+      .catch(() => message('error', 'Could not open the instructions.'));
   });
 }
-item('console').addEventListener('click', () => {
-  window.gatewaySetup.installHelp('console').catch(() => message('error', 'Could not open OpenCode Console.'));
-});
-item('phone-help').addEventListener('click', () => {
-  window.gatewaySetup.installHelp('phone').catch(() => message('error', 'Could not open the HTTPS setup guide.'));
-});
+const catalogButtons = Array.from(document.querySelectorAll('[data-catalog]'));
 for (const button of catalogButtons) {
   button.addEventListener('click', () => {
     const target = button.dataset.catalog;
-    const mode = currentMode();
     const prefix = target === 'stt' ? 'stt' : 'tts';
     if (!item(`${prefix}-url`).reportValidity()) return;
     const field = item(target === 'voices' ? 'voice' : `${prefix}-model`);
@@ -258,11 +312,9 @@ for (const button of catalogButtons) {
 }
 
 item('widget').addEventListener('click', () => {
-  void run(window.gatewaySetup.installWidget, 'Installing the Plasma widget…', 'Add fhone from Plasma’s widget picker and enter your gateway address.');
+  void run(window.gatewaySetup.installWidget, 'Installing the Plasma widget…', 'Widget installed. Add fhone from Plasma’s widget picker.');
 });
 item('test').addEventListener('click', () => {
-  if (!ready || !form.reportValidity()) return;
-  const mode = currentMode();
   resetTest();
   void run(async () => {
     const result = await window.gatewaySetup.check({ mode, action: 'preview', input: draft(mode) });
@@ -271,14 +323,43 @@ item('test').addEventListener('click', () => {
   }, 'Checking OpenCode and both speech services…');
 });
 
-form.addEventListener('submit', event => {
-  event.preventDefault();
-  if (needsAddress) { item('remote-connect').click(); return; }
-  const mode = currentMode();
-  if (mode !== 'connect' && (!ready || (installed !== 'ready' && !tested))) return;
+function afterConnection() {
+  go(installed === 'ready' ? 'finish' : 'voice');
+}
+
+function save() {
   const choice = mode === 'connect'
     ? { mode, origin: item('origin').value, code: item('code').value }
     : { mode, config: installed === 'ready' ? undefined : draft(mode), verification };
   if (mode === 'managed' && item('allow-phone').checked) choice.phoneOrigin = item('phone-origin').value;
   void run(() => window.gatewaySetup.save(choice), mode === 'connect' ? 'Connecting…' : 'Preparing the gateway…');
+}
+
+form.addEventListener('submit', event => {
+  event.preventDefault();
+  if (item('submit').disabled) return;
+  if (step === 'start') {
+    go('route');
+  } else if (step === 'route') {
+    mode = form.elements[form.elements.intent.value].value;
+    go('connection');
+    void requirements();
+  } else if (step === 'connection' && needsAddress) {
+    const remote = { url: item('remote-url').value, password: item('remote-password').value };
+    void run(async () => {
+      const result = await window.gatewaySetup.locate(remote);
+      if (!result.ok) return result.message;
+      showRequirements(result);
+      item('remote-password').value = '';
+      afterConnection();
+    }, 'Connecting to OpenCode…');
+  } else if (step === 'connection' && mode !== 'connect') {
+    afterConnection();
+  } else if (step === 'voice') {
+    go('finish');
+  } else {
+    save();
+  }
 });
+
+updateFields();

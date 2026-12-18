@@ -11,132 +11,163 @@
 <body>
   <main>
     <header>
-      <h1>Set up fhone</h1>
-      <p id="intro">Connect to a gateway or set one up on this computer.</p>
+      <div class="step-meta"><span>Set up fhone</span><span id="step-count"></span></div>
+      <h1 id="step-title" tabindex="-1">How would you like to set up fhone?</h1>
+      <p id="intro"></p>
     </header>
     <form>
-      <fieldset id="modes">
-        <legend>Gateway</legend>
-        <label><input type="radio" name="mode" value="connect" checked> Connect existing</label>
-        <label><input type="radio" name="mode" value="managed"> Run on this computer</label>
-        <label><input type="radio" name="mode" value="docker"> Set up Docker</label>
-        <label><input type="radio" name="mode" value="opencode"> Use local OpenCode</label>
-      </fieldset>
-      <fieldset id="connect">
-        <label for="origin">Gateway address</label>
-        <input id="origin" type="url" placeholder="https://fhone.example.com" autocomplete="url" spellcheck="false" required>
-        <label for="code">Pairing code <span>optional</span></label>
-        <input id="code" type="text" maxlength="10" autocomplete="one-time-code" spellcheck="false">
-        <p>Get a code from Settings → Devices on a paired device or from the host’s setup command.</p>
-      </fieldset>
-      <section id="requirements" aria-label="Host requirements" hidden>
-        <p id="requirement-status" role="status"></p>
-        <button id="retry" class="secondary" type="button">Check again</button>
-        <button class="help" type="button" data-help="docker" hidden>Docker install instructions</button>
-        <button class="help" type="button" data-help="opencode" hidden>OpenCode install instructions</button>
-      </section>
-      <fieldset id="remote-opencode" disabled hidden>
-        <legend>Connect to OpenCode</legend>
-        <label for="remote-url">OpenCode address</label>
-        <input id="remote-url" type="url" placeholder="https://opencode.example.com" autocomplete="url" required>
-        <label for="remote-password">OpenCode password</label>
-        <input id="remote-password" type="password" autocomplete="off" required>
-        <button id="remote-connect" class="secondary" type="button">Connect to OpenCode</button>
-      </fieldset>
-      <fieldset id="docker" disabled hidden>
-        <legend>OpenCode server</legend>
-        <p>Use an OpenCode address the container can reach.</p>
-        <label for="opencode-url">OpenCode URL</label>
-        <input id="opencode-url" type="url" placeholder="https://opencode.example.com" spellcheck="false" required>
-        <label for="auth">Authentication</label>
-        <select id="auth">
-          <option value="none">None</option>
-          <option value="basic">Username and password</option>
-          <option value="bearer">Bearer key</option>
-        </select>
-        <fieldset id="basic" disabled hidden>
-          <label for="username">Username</label>
-          <input id="username" value="opencode" autocomplete="off" required>
-          <label for="password">Password</label>
-          <input id="password" type="password" autocomplete="off" required>
+      <div id="step-body">
+        <fieldset id="start" class="choices" aria-label="Setup type" disabled hidden>
+          <label><input type="radio" name="intent" value="existing" aria-labelledby="existing-label" aria-describedby="existing-description">
+            <span><strong id="existing-label">Use something I already run</strong><small id="existing-description">Connect to a fhone gateway or an OpenCode 2 installation.</small></span></label>
+          <label><input type="radio" name="intent" value="new" aria-labelledby="new-label" aria-describedby="new-description">
+            <span><strong id="new-label">Set up a new gateway</strong><small id="new-description">Start a dedicated assistant or host a gateway with Docker.</small></span></label>
         </fieldset>
-        <fieldset id="bearer" disabled hidden>
-          <label for="opencode-token">OpenCode API key</label>
-          <input id="opencode-token" type="password" autocomplete="off" required>
+        <fieldset id="existing" class="choices" aria-label="Existing connection" disabled hidden>
+          <label><input type="radio" name="existing" value="connect" aria-labelledby="gateway-label" aria-describedby="gateway-description">
+            <span><strong id="gateway-label">fhone gateway</strong><small id="gateway-description">Pair with fhone using its address, on this computer or another device.</small></span></label>
+          <label><input type="radio" name="existing" value="opencode" aria-labelledby="local-label" aria-describedby="local-description">
+            <span><strong id="local-label">OpenCode on this computer</strong><small id="local-description">Use the OpenCode 2 installation you already have here.</small></span></label>
+          <label><input type="radio" name="existing" value="opencode-remote" aria-labelledby="remote-label" aria-describedby="remote-description">
+            <span><strong id="remote-label">OpenCode on another computer</strong><small id="remote-description">Connect over HTTPS to an OpenCode 2 server running the fhone plugin.</small></span></label>
         </fieldset>
-      </fieldset>
-      <p id="opencode" hidden>Fhone will install its plugin and restart the local OpenCode background service when you connect.</p>
-      <fieldset id="managed" disabled hidden>
-        <legend>Model and voice</legend>
-        <label for="model-key" id="model-key-label">OpenCode Console API key</label>
-        <input id="model-key" type="password" maxlength="1000" autocomplete="off" spellcheck="false">
-        <div id="console-help">
-          <p>OpenCode Console provides the chat model and AI-generated voice with one API key. Usage is billed by OpenCode.</p>
-          <button id="console" class="help" type="button">Get an API key</button>
-        </div>
-        <p id="custom-help" hidden>Leave the key blank to use the chat model already available to the desktop app.</p>
-        <label><input type="checkbox" id="custom-speech"> Use my own speech services</label>
-      </fieldset>
-      <div id="speech" hidden>
-        <fieldset disabled>
-          <legend>Speech to text</legend>
-          <label for="stt-url">Transcription base URL</label>
-          <input id="stt-url" type="url" placeholder="https://speech.example.com/v1" spellcheck="false" required>
-          <label for="stt-model">Transcription model ID</label>
-          <div class="choice">
-            <input id="stt-model" list="stt-choices" placeholder="whisper-1" required>
-            <button class="secondary" data-catalog="stt" type="button" aria-label="Find transcription models">Find models</button>
-          </div>
-          <datalist id="stt-choices"></datalist>
-          <label for="stt-token">Transcription API key <span>optional</span></label>
-          <input id="stt-token" type="password" autocomplete="off">
+        <fieldset id="new" class="choices" aria-label="Gateway hosting" disabled hidden>
+          <label><input type="radio" name="new" value="managed" aria-labelledby="managed-label" aria-describedby="managed-description">
+            <span><strong id="managed-label">Dedicated OpenCode</strong><small id="managed-description">Run the copy bundled with fhone in its own workspace.</small></span></label>
+          <label><input type="radio" name="new" value="docker" aria-labelledby="docker-label" aria-describedby="docker-description">
+            <span><strong id="docker-label">Docker gateway</strong><small id="docker-description">Host fhone with Docker Compose and connect it to an OpenCode 2 server.</small></span></label>
         </fieldset>
-        <fieldset disabled>
-          <legend>Text to speech</legend>
-          <label for="tts-url">Speech base URL</label>
-          <input id="tts-url" type="url" placeholder="https://speech.example.com/v1" spellcheck="false" required>
-          <label for="tts-model">Speech model ID</label>
-          <div class="choice">
-            <input id="tts-model" list="tts-choices" placeholder="tts-1" required>
-            <button class="secondary" data-catalog="tts" type="button" aria-label="Find speech models">Find models</button>
-          </div>
-          <datalist id="tts-choices"></datalist>
-          <label for="tts-token">Speech API key <span>optional</span></label>
-          <input id="tts-token" type="password" autocomplete="off">
-          <label for="voice">Default voice ID</label>
-          <div class="choice">
-            <input id="voice" list="voices-choices" placeholder="alloy" required>
-            <button class="secondary" data-catalog="voices" type="button">Find voices</button>
-          </div>
-          <datalist id="voices-choices"></datalist>
-        </fieldset>
-      </div>
-      <details id="advanced" hidden>
-        <summary>Advanced <span>Experimental</span></summary>
-        <fieldset id="phone-access" disabled>
-          <label><input id="allow-phone" type="checkbox"> Allow phone access</label>
-          <p>Pair a phone over private HTTPS while fhone runs on this computer.</p>
-          <fieldset id="phone-settings" disabled hidden>
-            <label for="proxy-target">Local proxy target</label>
-            <input id="proxy-target" type="url" readonly>
-            <label for="phone-origin">Private HTTPS address</label>
-            <input id="phone-origin" type="url" placeholder="https://fhone.example.com" spellcheck="false">
-            <button id="phone-help" class="help" type="button">How to configure HTTPS</button>
+        <section id="connection-step" hidden>
+          <fieldset id="connect">
+            <label for="origin">Gateway address</label>
+            <input id="origin" type="url" placeholder="https://fhone.example.com" autocomplete="url" spellcheck="false" required>
+            <label for="code">Pairing code <span>optional</span></label>
+            <input id="code" type="text" maxlength="10" autocomplete="one-time-code" spellcheck="false">
+            <p>Get a code from Settings → Devices on a paired device or from the host’s setup command.</p>
           </fieldset>
-        </fieldset>
-      </details>
-      <p id="catalog-status" role="status" hidden></p>
-      <section id="test-result" aria-label="Connection test results" hidden>
-        <ul id="test-details" aria-live="polite"></ul>
-        <audio id="preview" controls aria-label="Voice preview" hidden></audio>
-      </section>
-      <p id="error" role="alert" hidden></p>
-      <p id="status" role="status" hidden></p>
-      <footer>
-        <button id="widget" class="secondary" type="button" hidden>Install KDE widget</button>
-        <button id="test" class="secondary" type="button" hidden>Test and preview</button>
-        <button id="submit" type="submit" disabled>Connect</button>
-      </footer>
+          <section id="requirements" aria-label="Host requirements" hidden>
+            <p id="requirement-status" role="status"></p>
+            <button id="retry" class="secondary" type="button">Check again</button>
+            <button class="help" type="button" data-help="docker" hidden>Docker install instructions</button>
+            <button class="help" type="button" data-help="opencode" hidden>OpenCode install instructions</button>
+          </section>
+          <fieldset id="remote-opencode" disabled hidden>
+            <legend>Server credentials</legend>
+            <label for="remote-url">OpenCode address</label>
+            <input id="remote-url" type="url" placeholder="https://opencode.example.com" autocomplete="url" required>
+            <label for="remote-password">OpenCode password</label>
+            <input id="remote-password" type="password" autocomplete="off" required>
+            <button class="help" type="button" data-help="plugin">OpenCode plugin setup</button>
+          </fieldset>
+          <fieldset id="docker" disabled hidden>
+            <legend>OpenCode server</legend>
+            <p>Use an OpenCode address the container can reach.</p>
+            <label for="opencode-url">OpenCode URL</label>
+            <input id="opencode-url" type="url" placeholder="https://opencode.example.com" spellcheck="false" required>
+            <label for="auth">Authentication</label>
+            <select id="auth">
+              <option value="none">None</option>
+              <option value="basic">Username and password</option>
+              <option value="bearer">Bearer key</option>
+            </select>
+            <fieldset id="basic" disabled hidden>
+              <label for="username">Username</label>
+              <input id="username" value="opencode" autocomplete="off" required>
+              <label for="password">Password</label>
+              <input id="password" type="password" autocomplete="off" required>
+            </fieldset>
+            <fieldset id="bearer" disabled hidden>
+              <label for="opencode-token">OpenCode API key</label>
+              <input id="opencode-token" type="password" autocomplete="off" required>
+            </fieldset>
+          </fieldset>
+          <p id="opencode" hidden>Fhone will install its plugin and restart the local OpenCode background service when you connect.</p>
+        </section>
+        <section id="voice-step" hidden>
+          <fieldset id="managed" disabled hidden>
+            <legend>Model and voice</legend>
+            <label for="model-key" id="model-key-label">OpenCode Console API key</label>
+            <input id="model-key" type="password" maxlength="1000" autocomplete="off" spellcheck="false">
+            <div id="console-help">
+              <p>Usage is billed to your OpenCode Console workspace.</p>
+              <button id="console" class="help" type="button">Get an API key</button>
+            </div>
+            <p id="custom-help" hidden>Leave the key blank to use the chat model already available to the desktop app.</p>
+            <label><input type="checkbox" id="custom-speech"> Use my own speech services</label>
+          </fieldset>
+          <div id="speech" hidden>
+            <fieldset disabled>
+              <legend>Speech to text</legend>
+              <label for="stt-url">Transcription base URL</label>
+              <input id="stt-url" type="url" placeholder="https://speech.example.com/v1" spellcheck="false" required>
+              <label for="stt-model">Transcription model ID</label>
+              <div class="choice">
+                <input id="stt-model" list="stt-choices" placeholder="whisper-1" required>
+                <button class="secondary" data-catalog="stt" type="button" aria-label="Find transcription models">Find models</button>
+              </div>
+              <datalist id="stt-choices"></datalist>
+              <label for="stt-token">Transcription API key <span>optional</span></label>
+              <input id="stt-token" type="password" autocomplete="off">
+            </fieldset>
+            <fieldset disabled>
+              <legend>Text to speech</legend>
+              <label for="tts-url">Speech base URL</label>
+              <input id="tts-url" type="url" placeholder="https://speech.example.com/v1" spellcheck="false" required>
+              <label for="tts-model">Speech model ID</label>
+              <div class="choice">
+                <input id="tts-model" list="tts-choices" placeholder="tts-1" required>
+                <button class="secondary" data-catalog="tts" type="button" aria-label="Find speech models">Find models</button>
+              </div>
+              <datalist id="tts-choices"></datalist>
+              <label for="tts-token">Speech API key <span>optional</span></label>
+              <input id="tts-token" type="password" autocomplete="off">
+              <label for="voice">Default voice ID</label>
+              <div class="choice">
+                <input id="voice" list="voices-choices" placeholder="alloy" required>
+                <button class="secondary" data-catalog="voices" type="button">Find voices</button>
+              </div>
+              <datalist id="voices-choices"></datalist>
+            </fieldset>
+          </div>
+          <p id="catalog-status" role="status" hidden></p>
+        </section>
+        <section id="finish-step" hidden>
+          <section id="test-result" aria-label="Connection test results" hidden>
+            <ul id="test-details" aria-live="polite"></ul>
+            <audio id="preview" controls aria-label="Voice preview" hidden></audio>
+          </section>
+          <details id="advanced" hidden>
+            <summary>Advanced <span>Experimental</span></summary>
+            <fieldset id="phone-access" disabled>
+              <label><input id="allow-phone" type="checkbox"> Allow phone access</label>
+              <p>Pair a phone over private HTTPS while fhone runs on this computer.</p>
+              <fieldset id="phone-settings" disabled hidden>
+                <label for="proxy-target">Local proxy target</label>
+                <input id="proxy-target" type="url" readonly>
+                <label for="phone-origin">Private HTTPS address</label>
+                <input id="phone-origin" type="url" placeholder="https://fhone.example.com" spellcheck="false">
+                <button id="phone-help" class="help" type="button">How to configure HTTPS</button>
+              </fieldset>
+            </fieldset>
+          </details>
+        </section>
+        <details id="widget-options" hidden>
+          <summary>Plasma desktop widget</summary>
+          <div class="extra">
+            <p>Add fhone to your Plasma desktop from the widget picker after installation.</p>
+            <button id="widget" class="secondary" type="button">Install KDE widget</button>
+          </div>
+        </details>
+      </div>
+      <div class="wizard-actions">
+        <p id="error" role="alert" hidden></p>
+        <p id="status" role="status" hidden></p>
+        <footer>
+          <button id="back" class="secondary" type="button" hidden>Back</button>
+          <button id="test" class="secondary" type="button" hidden>Test and preview</button>
+          <button id="submit" type="submit" disabled>Continue</button>
+        </footer>
+      </div>
     </form>
   </main>
 </body>

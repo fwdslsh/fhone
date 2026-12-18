@@ -114,8 +114,13 @@ try {
     } }
   }));
   const setup = await launch();
-  await setup.getByRole('radio', { name: 'Run on this computer' }).check();
+  const nextStep = setup.getByRole('button', { name: 'Continue', exact: true });
+  await setup.getByRole('radio', { name: 'Set up a new gateway' }).check();
+  await nextStep.click();
+  await setup.getByRole('radio', { name: 'Dedicated OpenCode' }).check();
+  await nextStep.click();
   await expect(setup.getByText('Dedicated OpenCode is ready', { exact: false })).toBeVisible({ timeout: 30_000 });
+  await nextStep.click();
   await expect(setup.getByLabel('OpenCode Console API key')).toBeVisible();
   await expect(setup.getByLabel('Speech base URL', { exact: true })).toBeHidden();
   const first = await service();
@@ -130,6 +135,7 @@ try {
   await setup.getByLabel('Speech model ID').fill('test-model');
   await setup.getByLabel('Speech API key').fill(key);
   await setup.getByLabel('Default voice ID').fill('test-voice');
+  await nextStep.click();
   await setup.getByRole('button', { name: 'Test and preview' }).click();
   await expect(setup.getByText('Transcription verified.')).toBeVisible();
   await expect(setup.locator('audio')).toHaveAttribute('src', /^blob:/);
@@ -202,6 +208,7 @@ try {
   await application!.evaluate(({ app }, link) => app.emit('second-instance', {}, [link]),
     `fhone://setup?instance=${output.instanceId}`);
   const wizard = await handoff;
+  await wizard.getByRole('button', { name: 'Continue', exact: true }).click();
   await wizard.getByRole('button', { name: 'Open fhone' }).click();
   await expect(reopened.getByRole('button', { name: 'Start conversation' })).toBeEnabled();
   await expect.poll(() => application!.windows().length).toBe(1);
