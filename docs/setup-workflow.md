@@ -1,6 +1,6 @@
 # Desktop setup workflow
 
-A choice opens its next step immediately. Starting on this computer and opening an OpenCode setup link each go straight to voice setup when the connection check succeeds. A ready OpenCode connection skips voice setup and offers to open fhone.
+A choice opens its next step immediately. **Start on this computer** and an OpenCode setup link advance after a successful connection check. A gateway with saved voice settings skips voice setup and offers to open fhone.
 
 ```mermaid
 flowchart TD
@@ -18,7 +18,7 @@ flowchart TD
     Link -->|Connect| Enrollment["Open fhone and confirm pairing if required"]
     Docker -->|Docker Compose is ready| DockerServer["Enter the server URL and choose authentication"]
     DockerServer --> Voice
-    BuiltIn -->|Started| Voice
+    BuiltIn -->|Started and needs voice setup| Voice
     BuiltIn -->|Already configured| Open
     Local -->|Set up voice| Voice
     Local -->|Already configured| Open
@@ -26,7 +26,8 @@ flowchart TD
     Remote -->|Already configured| Open
     Voice["Choose voice services"] -->|Continue| Preview["Test and preview"]
     Preview -->|Correct settings| Voice
-    Preview -->|Finish| Finished["Open fhone and pair if required"]
+    Preview -->|Checks pass| Finish["Finish"]
+    Finish --> Finished["Open fhone and pair if required"]
     Open["Open fhone"]
 ```
 

@@ -8,9 +8,11 @@
 
 ## Try it
 
-1. Install the macOS, Windows, or Linux app from [fhone releases](https://github.com/fwdslsh/fhone/releases), or run the [terminal setup](docs/setup.md#terminal).
-2. Choose **Start on this computer** to use the OpenCode bundled with the desktop app. Enter an OpenCode Console API key and preview the voice.
-3. Pair your phone from **Settings → Devices** on a shared gateway. For a desktop-hosted gateway, see [experimental phone access](docs/desktop-phone-access.md).
+1. Install the macOS, Windows, or Linux app. [Downloads](https://github.com/fwdslsh/fhone/releases)
+2. Choose **Start on this computer** to use the bundled OpenCode, or **Connect to an existing setup** if you already have fhone or OpenCode. [Desktop setup](docs/setup.md#desktop-app)
+3. For a new setup, enter your voice settings and choose **Test and preview**, then **Finish**.
+
+Setting up a server or pairing a phone? See [terminal setup](docs/setup.md#terminal), [device pairing](docs/setup.md#pair-another-device), and [experimental phone access from the desktop](docs/desktop-phone-access.md).
 
 ## Guides
 
