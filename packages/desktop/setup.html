@@ -92,39 +92,42 @@
               <input id="model-key" type="password" maxlength="4000" autocomplete="off" spellcheck="false">
               <div id="console-help">
                 <p>Usage is billed to your OpenCode Console workspace.</p>
-                <button id="console" class="help" type="button">Get an API key</button>
+                <button id="console" class="help" type="button">Create a key in OpenCode Console</button>
               </div>
               <p id="custom-help" hidden>Leave the key blank to use the chat model already available to the desktop app.</p>
             </div>
             <label id="custom-speech-option"><input type="checkbox" id="custom-speech"> Use my own speech services</label>
-            <p id="saved-key-speech" hidden>This key provides the chat model. Add your speech services below.</p>
+            <p id="saved-key-speech" hidden>This key connects the chat model. Choose a speech service below.</p>
           </fieldset>
           <div id="speech" hidden>
             <fieldset disabled>
-              <legend>Speech to text</legend>
-              <label for="stt-url">Transcription base URL</label>
+              <legend id="stt-legend">Speech service</legend>
+              <label for="stt-url" id="stt-url-label">Speech service base URL</label>
               <input id="stt-url" type="url" placeholder="https://speech.example.com/v1" spellcheck="false" required>
+              <label for="stt-token"><span class="field-label" id="stt-token-label">Speech service API key</span> <span>optional</span></label>
+              <input id="stt-token" type="password" autocomplete="off">
               <label for="stt-model">Transcription model ID</label>
               <div class="choice">
                 <input id="stt-model" list="stt-choices" placeholder="whisper-1" required>
                 <button class="secondary" data-catalog="stt" type="button" aria-label="Find transcription models">Find models</button>
               </div>
               <datalist id="stt-choices"></datalist>
-              <label for="stt-token">Transcription API key <span>optional</span></label>
-              <input id="stt-token" type="password" autocomplete="off">
             </fieldset>
             <fieldset disabled>
-              <legend>Text to speech</legend>
-              <label for="tts-url">Speech base URL</label>
-              <input id="tts-url" type="url" placeholder="https://speech.example.com/v1" spellcheck="false" required>
+              <legend>Playback</legend>
+              <label><input type="checkbox" id="separate-playback"> Use a separate playback service</label>
+              <fieldset id="playback-connection" disabled hidden>
+                <label for="tts-url">Playback base URL</label>
+                <input id="tts-url" type="url" placeholder="https://speech.example.com/v1" spellcheck="false" required>
+                <label for="tts-token">Playback API key <span>optional</span></label>
+                <input id="tts-token" type="password" autocomplete="off">
+              </fieldset>
               <label for="tts-model">Speech model ID</label>
               <div class="choice">
                 <input id="tts-model" list="tts-choices" placeholder="tts-1" required>
                 <button class="secondary" data-catalog="tts" type="button" aria-label="Find speech models">Find models</button>
               </div>
               <datalist id="tts-choices"></datalist>
-              <label for="tts-token">Speech API key <span>optional</span></label>
-              <input id="tts-token" type="password" autocomplete="off">
               <label for="voice">Default voice ID</label>
               <div class="choice">
                 <input id="voice" list="voices-choices" placeholder="alloy" required>

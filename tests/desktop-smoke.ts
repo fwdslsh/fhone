@@ -38,7 +38,7 @@ const transcription = Bun.serve({
   hostname: '127.0.0.1', port: 0,
   async fetch(request) {
     const path = new URL(request.url).pathname;
-    if (path === '/setup/models') return Response.json({ data: [{ id: 'whisper-1' }] });
+    if (path === '/setup/models') return Response.json({ data: [{ id: 'whisper-1', task: 'automatic-speech-recognition' }] });
     if (path === '/setup/audio/voices') return Response.json({ voices: [{ voice_id: 'isabella' }] });
     if (path === '/setup/audio/speech') {
       const body = await request.json();
@@ -99,7 +99,7 @@ try {
   await setup.getByRole('button', { name: 'Check again' }).click();
   await expect(setup.getByLabel('OpenCode URL')).toBeVisible();
   await setup.getByLabel('OpenCode URL').fill('https://example.com');
-  await expect(setup.getByLabel('Transcription base URL')).toBeHidden();
+  await expect(setup.getByLabel('Speech service base URL')).toBeHidden();
   await back.click();
   await existing.focus();
   await existing.press('Enter');
@@ -109,15 +109,15 @@ try {
   await expect(setup.getByText('OpenCode 2 is installed.', { exact: false })).toBeVisible();
   await nextStep.click();
   const endpoint = new URL('/setup', transcription.url).href;
-  await setup.getByLabel('Transcription base URL').fill(endpoint);
+  await setup.getByLabel('Speech service base URL').fill(endpoint);
+  await expect(setup.getByLabel('Playback base URL')).toBeHidden();
   await setup.getByRole('button', { name: 'Find transcription models' }).click();
   await expect(setup.locator('#stt-choices option')).toHaveAttribute('value', 'whisper-1');
-  await setup.getByLabel('Transcription model ID').fill('whisper-1');
-  await setup.getByLabel('Speech base URL', { exact: true }).fill(endpoint);
+  await expect(setup.getByLabel('Transcription model ID')).toHaveValue('whisper-1');
   await setup.getByLabel('Speech model ID').fill('tts-1');
   await setup.getByRole('button', { name: 'Find voices' }).click();
   await expect(setup.locator('#voices-choices option')).toHaveAttribute('value', 'isabella');
-  await setup.getByLabel('Default voice ID').fill('isabella');
+  await expect(setup.getByLabel('Default voice ID')).toHaveValue('isabella');
   await expect(nextStep).toBeInViewport();
   await nextStep.click();
   const preview = setup.getByRole('button', { name: 'Test and preview' });
@@ -128,7 +128,7 @@ try {
   await expect(submit).toBeHidden();
   await back.click();
   await expect(setup.getByLabel('Default voice ID')).toHaveValue('isabella');
-  await setup.getByLabel('Transcription API key').fill('fixture-key');
+  await setup.getByLabel('Speech service API key').fill('fixture-key');
   await nextStep.click();
   await preview.click();
   await expect(setup.getByText('Transcription heard “Hello from the fixture.”')).toBeVisible();

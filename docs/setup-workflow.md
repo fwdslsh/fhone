@@ -38,7 +38,7 @@ flowchart TD
 | Connect to fhone | Paste a complete pairing link or enter a fhone address and an optional separate pairing code. |
 | Connect to OpenCode | Local setup checks for OpenCode 2 and can install the plugin when you finish. For an OpenCode server elsewhere, enter its HTTPS address and password and use a server with the fhone plugin already installed. |
 | Host fhone with Docker | Once Compose is ready, enter an OpenCode server address reachable from Docker. Choose no authentication, username and password, or an API key. |
-| Set up your model and voice | Use a saved OpenCode API key or enter one. OpenCode Console can also handle speech. If you use separate speech services, enter the transcription and speech addresses, model IDs, optional keys, and voice ID. |
+| Set up your model and voice | Use a saved provider key or enter one. OpenCode Console can also handle speech. For your own speech service, enter the address and key once. Enable **Use a separate playback service** if it needs a different address or key. |
 | Test and preview | Select **Test and preview** to send a sample through the speech services. Use **Back** to correct fields and try again. The final options include experimental phone access for the included assistant and, on Linux where offered, the Plasma desktop widget. |
 | Finish | The included assistant and existing OpenCode connections with the fhone plugin can pair the desktop automatically. Docker and a newly installed local plugin open the pairing confirmation with a code filled in. |
 

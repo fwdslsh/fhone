@@ -25,6 +25,7 @@ let tested = false;
 let previewUrl;
 let requirementRequest = 0;
 let savedKeys = [];
+let rememberedKey;
 
 function selectedKey() {
   return savedKeys.find(key => key.id === item('saved-key').value);
@@ -69,6 +70,7 @@ function updateFields() {
   const saved = selectedKey();
   const custom = customSpeech();
   const showSpeech = voice && (mode !== 'managed' || custom);
+  const separatePlayback = item('separate-playback').checked;
   const phone = finish && mode === 'managed';
   const auth = item('auth').value;
 
@@ -122,6 +124,11 @@ function updateFields() {
   item('model-key').required = !custom && !saved;
   active('speech', showSpeech);
   for (const section of item('speech').querySelectorAll('fieldset')) section.disabled = !showSpeech || busy;
+  active('playback-connection', showSpeech && separatePlayback, !showSpeech || !separatePlayback || busy);
+  const service = separatePlayback ? 'Transcription' : 'Speech service';
+  item('stt-legend').textContent = service;
+  item('stt-url-label').textContent = `${service} base URL`;
+  item('stt-token-label').textContent = `${service} API key`;
   active('finish-step', finish);
   active('phone-access', phone, !phone || busy);
   active('phone-settings', phone && item('allow-phone').checked);
@@ -199,6 +206,10 @@ function showRequirements(result) {
   savedKeys = result.savedKeys ?? [];
   item('saved-key').replaceChildren(new Option('Enter an API key', ''), ...savedKeys.map(key =>
     new Option(`Use saved ${key.provider} key (${key.source})`, key.id)));
+  const consoleKeys = savedKeys.filter(key => key.console);
+  const initial = rememberedKey === undefined && !item('model-key').value && consoleKeys.length === 1 ? consoleKeys[0] : undefined;
+  const selected = savedKeys.find(key => key.provider === rememberedKey?.provider && key.source === rememberedKey?.source);
+  item('saved-key').value = (selected ?? initial)?.id ?? '';
   item('proxy-target').value = result.proxyTarget ?? '';
   message('requirement-status', result.message);
 }
@@ -221,11 +232,16 @@ async function run(action, start, success = '') {
   }
 }
 
-function endpoint(prefix) {
+function speechService(kind) {
+  return kind === 'tts' && item('separate-playback').checked ? 'tts' : 'stt';
+}
+
+function endpoint(kind) {
+  const service = speechService(kind);
   return {
-    url: item(`${prefix}-url`).value,
-    model: item(`${prefix}-model`).value,
-    token: item(`${prefix}-token`).value
+    url: item(`${service}-url`).value,
+    model: item(`${kind}-model`).value,
+    token: item(`${service}-token`).value
   };
 }
 
@@ -317,11 +333,15 @@ item('retry').addEventListener('click', () => void requirements());
 
 form.addEventListener('input', event => {
   const id = event.target.id;
+  if (id === 'saved-key') rememberedKey = selectedKey() ?? null;
   if (step === 'voice' || id === 'opencode-url' || id === 'username' || id === 'password' || id === 'opencode-token' || id === 'auth') {
-    if (['stt-url', 'stt-token'].includes(id)) item('stt-choices').replaceChildren();
-    if (['tts-url', 'tts-token'].includes(id)) item('tts-choices').replaceChildren();
-    if (['tts-url', 'tts-token', 'tts-model'].includes(id)) item('voices-choices').replaceChildren();
-    if (id.endsWith('-url') || id.endsWith('-token')) message('catalog-status', '');
+    const transcriptionChanged = ['stt-url', 'stt-token'].includes(id);
+    const playbackChanged = ['separate-playback', 'tts-url', 'tts-token'].includes(id) ||
+      (transcriptionChanged && !item('separate-playback').checked);
+    if (transcriptionChanged) item('stt-choices').replaceChildren();
+    if (playbackChanged) item('tts-choices').replaceChildren();
+    if (playbackChanged || id === 'tts-model') item('voices-choices').replaceChildren();
+    if (transcriptionChanged || playbackChanged) message('catalog-status', '');
     resetTest();
   }
   message('error', '');
@@ -339,17 +359,22 @@ for (const button of catalogButtons) {
   button.addEventListener('click', () => {
     const target = button.dataset.catalog;
     const prefix = target === 'stt' ? 'stt' : 'tts';
-    if (!item(`${prefix}-url`).reportValidity()) return;
+    if (!item(`${speechService(prefix)}-url`).reportValidity()) return;
     const field = item(target === 'voices' ? 'voice' : `${prefix}-model`);
     void run(async () => {
-      const { choices, issue } = await window.gatewaySetup.check({
+      const { choices, recommended, issue } = await window.gatewaySetup.check({
         mode, action: 'catalog', input: { target, endpoint: endpoint(prefix) }
       });
       if (issue) return issue;
       item(`${target}-choices`).replaceChildren(...choices.map(value => new Option(value, value)));
-      message('catalog-status', choices.length
-        ? 'Choose a suggestion in the field or enter your own ID.'
-        : 'This service did not list any choices. Enter the ID from your provider.');
+      if (recommended && !field.value.trim()) {
+        field.value = recommended;
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+        message('catalog-status', 'Filled in the only choice returned by your provider.');
+      } else {
+        message('catalog-status', choices.length ? 'Choose a suggestion in the field or enter your own ID.'
+          : 'This service did not list any choices. Enter the ID from your provider.');
+      }
     }, 'Looking for provider choices…').then(() => field.focus());
   });
 }

@@ -33,9 +33,11 @@ Each release includes a `SHA256SUMS` file. The macOS and Windows builds may prom
 
 See the [setup workflow diagram](setup-workflow.md) for the steps and options on each path.
 
-Dedicated setup can detect saved provider API keys from OpenCode 1 or a running local OpenCode 2 service. Selecting one and testing copies only that API key into fhone’s dedicated OpenCode. OpenCode Console also supplies speech. With another provider, enter your own transcription and speech services. Browser sign-ins, external credentials and custom provider settings stay with the original OpenCode installation. [OpenCode provider accounts](https://opencode.ai/docs/cli/providers/#accounts)
+Dedicated setup can detect saved provider API keys from OpenCode 1 or a running local OpenCode 2 service. If it finds one Console key, it selects it. Testing copies the selected key into fhone’s dedicated OpenCode. A Console key covers chat and speech. For an account you signed into through your browser, connect to the existing OpenCode instance to use that account. [OpenCode provider accounts](https://opencode.ai/docs/cli/providers/#accounts)
 
-Voice endpoints can include a prefix such as `/v1`. Use **Find models** and **Find voices** to load provider suggestions. To share dedicated OpenCode with a phone, turn on **Allow phone access** on the last step. [Experimental phone access](desktop-phone-access.md)
+When you bring your own speech service, enter its address and key once. Turn on **Use a separate playback service** if a different service reads replies aloud. Addresses can include a prefix such as `/v1`. **Find models** and **Find voices** load provider suggestions and fill a blank field when the service returns a single confirmed match.
+
+To share dedicated OpenCode with a phone, turn on **Allow phone access** on the last step. [Experimental phone access](desktop-phone-access.md)
 
 If the plugin is installed, ask OpenCode **Set up fhone**. The link opens the wizard and checks for the OpenCode instance that sent it. Enter its address and password if prompted. Fhone skips voice setup when the gateway is already configured and pairs the desktop when you open it. [OpenCode setup](../packages/opencode-plugin/README.md#ask-opencode-to-set-up-fhone)
 

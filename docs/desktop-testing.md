@@ -23,7 +23,7 @@ If a step fails, record the step number, OS version, app version, and what happe
 Use a test OpenCode instance and speech endpoints. Local OpenCode setup restarts its background service.
 
 1. [ ] Open **Gateway setup** from the tray. Choose **Host fhone with Docker** while Docker is stopped. Confirm the app shows what to start before displaying the service fields. Start Docker and select **Check again**.
-2. [ ] Enter a reachable OpenCode address and select **Continue**. Enter both speech endpoints, try **Find models** or **Find voices**, and select **Continue → Test and preview**. With a bad credential, check the error, go **Back** to correct it, and verify the other fields retain their values.
+2. [ ] Enter a reachable OpenCode address and select **Continue**. Enter one speech service or enable **Use a separate playback service**. Try **Find models** and **Find voices**, then select **Continue → Test and preview**. With a bad credential, go **Back** to correct it and verify that the other fields retain their values.
 3. [ ] Select **Finish**. Confirm the pairing screen already has the code. Pair and start a conversation to verify a spoken reply.
 4. [ ] Repeat with **Connect to an existing setup → OpenCode on this computer**. Restart the selected host and check that fhone reconnects with the same pairing and voice profile.
 5. [ ] Choose **OpenCode on another computer** under **Connect to an existing setup**. With a test server that already has the plugin and voice settings, try a wrong password and then the correct one. Confirm the address stays filled in and the wizard offers **Open fhone** after connecting.
@@ -31,7 +31,7 @@ Use a test OpenCode instance and speech endpoints. Local OpenCode setup restarts
 ## Test dedicated OpenCode
 
 1. [ ] Launch a fresh desktop profile and select **OpenCode included with fhone**. Confirm it starts without Docker or OpenCode on `PATH`.
-2. [ ] On **Set up your model and voice**, select a saved provider key if available, or enter an OpenCode Console key. For providers other than OpenCode Console, supply separate speech services. Select **Continue → Test and preview → Finish**. Check that a reply plays and the desktop is already paired.
+2. [ ] On **Set up your model and voice**, confirm a single saved Console key is selected when available. You can switch to another saved key or enter one. With a different provider, add your speech service. Select **Continue → Test and preview → Finish**. Check that a reply plays and the desktop is already paired.
 3. [ ] Quit fhone from the tray and confirm the dedicated OpenCode process exits. Relaunch and open your session from history. Confirm fhone kept the pairing and voice profile.
 4. [ ] With a private HTTPS proxy, enable [experimental phone access](desktop-phone-access.md). Pair and speak from the phone. Turn off phone access and confirm the phone disconnects while desktop voice still works.
 

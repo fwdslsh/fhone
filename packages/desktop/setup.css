@@ -23,12 +23,13 @@ fieldset { min-inline-size: 0; margin: 0; padding: 12px; border: 1px solid var(-
 fieldset label { font-weight: 620; }
 legend { padding: 0 5px; color: var(--accent); font-weight: 640; }
 label span, legend span { color: var(--muted); font-weight: 400; }
+.field-label { color: inherit; font-weight: inherit; }
 .choices { border: 0; padding: 0; }
 .choices button { width: 100%; text-align: left; padding: 12px; border-color: var(--border); background: #202d24; color: inherit; }
 .choices button:hover { border-color: var(--accent); background: #273b2a; }
 .choices strong { display: block; font-weight: 650; }
 .choices small { display: block; margin-top: 2px; font-size: 13px; font-weight: 400; color: var(--muted); }
-#basic, #bearer { padding: 0; border: 0; }
+#basic, #bearer, #playback-connection { padding: 0; border: 0; }
 #connect { border: 0; padding: 3px 0; }
 input, select, button { border-radius: 6px; font: inherit; }
 input:not([type=radio], [type=checkbox]), select { min-width: 0; padding: 8px 10px; border: 1px solid var(--border); background: #202d24; color: inherit; }

@@ -232,12 +232,10 @@ async function finishSetup(upstream: string, instanceId: string, link: string) {
     await expect(setup.getByRole('button', { name: 'Host fhone with Docker' })).toBeHidden();
     await expect(setup.getByLabel('OpenCode address')).toBeHidden();
     const nextStep = setup.getByRole('button', { name: 'Continue', exact: true });
-    await setup.getByLabel('Transcription base URL').fill(endpoint.url);
+    await setup.getByLabel('Speech service base URL').fill(endpoint.url);
     await setup.getByLabel('Transcription model ID').fill(endpoint.model);
-    await setup.getByLabel('Transcription API key').fill(testKey);
-    await setup.getByLabel('Speech base URL', { exact: true }).fill(endpoint.url);
+    await setup.getByLabel('Speech service API key').fill(testKey);
     await setup.getByLabel('Speech model ID').fill(endpoint.model);
-    await setup.getByLabel('Speech API key').fill(testKey);
     await setup.getByLabel('Default voice ID').fill(draft.voice);
     await nextStep.click();
     const finish = setup.getByRole('button', { name: 'Finish', exact: true });
@@ -308,10 +306,10 @@ async function manualSetup(link: string) {
     console.log(`
 The agent’s link opened the fhone setup window for the disposable OpenCode instance.
 
-  Transcription and speech base URL   ${setupFixture.url.href}
-  Transcription and speech model ID   fixture-model
-  Transcription and speech API key    ${testKey}
-  Default voice ID                    setup-voice
+  Speech service base URL            ${setupFixture.url.href}
+  Speech service API key             ${testKey}
+  Transcription and speech model ID  fixture-model
+  Default voice ID                   setup-voice
 
 Enter those values, then select Continue, Test and preview, and Finish.
 Fhone should open Voice already paired.

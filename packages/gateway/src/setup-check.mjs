@@ -49,13 +49,19 @@ export async function setupCatalog({ target, endpoint }) {
       redirect: 'error', signal: AbortSignal.timeout(5000)
     }));
     const entries = data?.data ?? data?.voices ?? data;
+    const confirmed = new Set();
+    const task = target === 'stt' ? 'automatic-speech-recognition' : 'text-to-speech';
     const values = (Array.isArray(entries) ? entries : []).flatMap(entry => {
       if ((target === 'stt' && entry?.task === 'text-to-speech') ||
           (target === 'tts' && entry?.task === 'automatic-speech-recognition')) return [];
       const id = typeof entry === 'string' ? entry : entry?.id ?? (target === 'voices' && (entry?.voice_id ?? entry?.name));
-      return typeof id === 'string' && id.trim() && id.length <= 256 ? [id] : [];
+      if (typeof id !== 'string' || !id.trim() || id.length > 256) return [];
+      if (target === 'voices' || entry?.task === task) confirmed.add(id);
+      return [id];
     });
-    return { choices: [...new Set(values)].slice(0, 150) };
+    const choices = [...new Set(values)].slice(0, 150);
+    const recommended = choices.length === 1 && confirmed.has(choices[0]) ? choices[0] : undefined;
+    return { choices, recommended };
   } catch (error) {
     if ([404, 405, 501].includes(error?.status)) return { choices: [] };
     return { choices: [], issue: failure(target === 'stt' ? 'Transcription catalog' : 'Speech catalog', error) };

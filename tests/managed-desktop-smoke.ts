@@ -14,6 +14,7 @@ const managed = join(appData, 'managed');
 const registration = join(managed, 'state', 'opencode', 'service.json');
 const desktopRequire = createRequire(resolve('packages/desktop/package.json'));
 const key = 'local-fixture-key';
+const playbackKey = 'fixture-playback-key';
 const externalKey = 'saved-fixture-key';
 const reply = 'The dedicated assistant is working.';
 const speech: string[] = [];
@@ -21,9 +22,10 @@ const provider = Bun.serve({
   hostname: '127.0.0.1', port: 0,
   async fetch(request) {
     const path = new URL(request.url).pathname;
-    if (request.headers.get('authorization') !== `Bearer ${path === '/chat/completions' ? externalKey : key}`) return new Response(null, { status: 401 });
+    const expectedKey = path === '/chat/completions' ? externalKey : path.startsWith('/playback/') ? playbackKey : key;
+    if (request.headers.get('authorization') !== `Bearer ${expectedKey}`) return new Response(null, { status: 401 });
     if (path === '/audio/transcriptions') return Response.json({ text: 'The fixture heard the voice preview.' });
-    if (path === '/audio/speech') {
+    if (path === '/playback/audio/speech') {
       speech.push((await request.json() as { input: string }).input);
       return new Response(Int16Array.from({ length: 24_000 }, (_, index) => Math.round(900 * Math.sin(index / 11))));
     }
@@ -116,36 +118,40 @@ try {
     } }
   }));
   const externalAuth = join(temporary, 'external-data', 'opencode', 'auth.json');
-  const externalContents = JSON.stringify({ openai: { type: 'api', key: externalKey }, anthropic: { type: 'oauth', access: 'ignored' } });
+  const externalContents = JSON.stringify({ opencode: { type: 'api', key: 'fixture-console-key' },
+    openai: { type: 'api', key: externalKey }, anthropic: { type: 'oauth', access: 'ignored' } });
   await mkdir(join(temporary, 'external-data', 'opencode'), { recursive: true });
   await writeFile(externalAuth, externalContents, { mode: 0o600 });
   const setup = await launch();
   const nextStep = setup.getByRole('button', { name: 'Continue', exact: true });
   const startLocal = setup.getByRole('button', { name: 'OpenCode included with fhone' });
+  const keyChoice = setup.getByLabel('API key', { exact: true });
   await startLocal.click();
-  await expect(setup.getByLabel('OpenCode Console API key')).toBeVisible({ timeout: 30_000 });
+  await expect(keyChoice.locator('option:checked')).toHaveText('Use saved OpenCode Console key (OpenCode 1)', { timeout: 30_000 });
+  await expect(setup.getByLabel('OpenCode Console API key')).toBeHidden();
+  await keyChoice.selectOption({ label: 'Enter an API key' });
   await setup.getByRole('button', { name: 'Back', exact: true }).click();
   await expect(startLocal).toBeVisible();
   await startLocal.click();
   await expect(setup.getByLabel('OpenCode Console API key')).toBeVisible();
-  await expect(setup.getByLabel('Speech base URL', { exact: true })).toBeHidden();
+  await expect(setup.getByLabel('Speech service base URL')).toBeHidden();
   const first = await service();
   expect(new URL(first.url).hostname).toBe('127.0.0.1');
   expect((await fetch(new URL('/api/info', first.url))).status).toBe(401);
-  const keyChoice = setup.getByLabel('API key', { exact: true });
   await keyChoice.selectOption({ label: 'Use saved OpenAI key (OpenCode 1)' });
   await expect(setup.getByLabel('OpenAI API key')).toBeHidden();
-  await expect(setup.getByLabel('Transcription base URL')).toBeVisible();
+  await expect(setup.getByLabel('Speech service base URL')).toBeVisible();
   expect(await setup.locator('body').innerHTML()).not.toContain(externalKey);
   await keyChoice.selectOption({ label: 'Enter an API key' });
   await expect(setup.getByLabel('OpenCode Console API key')).toBeVisible();
   await keyChoice.selectOption({ label: 'Use saved OpenAI key (OpenCode 1)' });
+  await setup.getByLabel('Use a separate playback service').check();
   await setup.getByLabel('Transcription base URL').fill(provider.url.origin);
   await setup.getByLabel('Transcription model ID').fill('test-model');
   await setup.getByLabel('Transcription API key').fill(key);
-  await setup.getByLabel('Speech base URL', { exact: true }).fill(provider.url.origin);
+  await setup.getByLabel('Playback base URL').fill(new URL('/playback', provider.url).href);
   await setup.getByLabel('Speech model ID').fill('test-model');
-  await setup.getByLabel('Speech API key').fill(key);
+  await setup.getByLabel('Playback API key').fill(playbackKey);
   await setup.getByLabel('Default voice ID').fill('test-voice');
   await nextStep.click();
   await setup.getByRole('button', { name: 'Test and preview' }).click();
