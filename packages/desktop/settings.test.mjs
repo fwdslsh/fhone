@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { createServer } from 'node:http';
-import { gatewayOrigin, matchesOrigin, readSettings, writeSettings } from './settings.mjs';
+import { gatewayOrigin, matchesOrigin, phoneGatewayOrigin, readSettings, writeSettings } from './settings.mjs';
 import { openCodeSetup, setupLink } from './opencode-setup.mjs';
 import { managedSpeech } from './managed-opencode.mjs';
 
@@ -67,9 +67,21 @@ test('recovers from missing or malformed settings and replaces valid preferences
   const dedicated = { origin: 'http://127.0.0.1:12345', keepOnTop: true, managed: true };
   writeSettings(path, dedicated);
   assert.deepEqual(readSettings(path), dedicated);
+  const sharing = { ...dedicated, phoneOrigin: 'https://fhone.example.com:8443' };
+  writeSettings(path, sharing);
+  assert.deepEqual(readSettings(path), sharing);
+  writeSettings(path, { ...sharing, phoneOrigin: 'http://fhone.example.com' });
+  assert.deepEqual(readSettings(path), dedicated);
   writeSettings(path, { ...next, managed: true });
   assert.deepEqual(readSettings(path), next);
   assert.equal(existsSync(`${path}.tmp`), false);
+});
+
+test('phone access uses a separate HTTPS origin', () => {
+  assert.equal(phoneGatewayOrigin('https://Fhone.example.com:8443/'), 'https://fhone.example.com:8443');
+  for (const address of ['http://192.168.1.100', 'https://127.0.0.1', 'https://localhost', 'https://fhone.example.com/voice']) {
+    assert.throws(() => phoneGatewayOrigin(address), /private HTTPS address/);
+  }
 });
 
 test('only uses the Console key at the built-in speech service', () => {

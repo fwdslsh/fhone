@@ -34,6 +34,7 @@ function updateFields() {
   const showForm = ownGateway && ready && installed !== 'ready';
   const customSpeech = item('custom-speech').checked;
   const showSpeech = showForm && (mode !== 'managed' || customSpeech);
+  const showAdvanced = mode === 'managed' && ready;
   const auth = item('auth').value;
   active('requirements', ownGateway);
   active('remote-opencode', mode === 'opencode' && needsAddress, busy || mode !== 'opencode' || !needsAddress);
@@ -49,6 +50,9 @@ function updateFields() {
   active('bearer', mode === 'docker' && auth === 'bearer');
   active('speech', showSpeech);
   for (const section of item('speech').querySelectorAll('fieldset')) section.disabled = !showSpeech || busy;
+  active('advanced', showAdvanced);
+  active('phone-access', showAdvanced, !showAdvanced || busy);
+  active('phone-settings', showAdvanced && item('allow-phone').checked);
   for (const button of helpButtons) button.hidden = checking || ready || button.dataset.help !== mode;
   item('retry').hidden = needsAddress;
   item('retry').disabled = checking || busy;
@@ -58,7 +62,8 @@ function updateFields() {
   item('test').hidden = !showForm;
   item('test').disabled = busy;
   item('test').textContent = installed && mode === 'opencode' ? 'Test voice' : 'Test and preview';
-  item('submit').textContent = installed === 'ready' ? 'Open fhone' : installed ? 'Finish' : ownGateway ? 'Set up and connect' : 'Connect';
+  item('submit').textContent = installed === 'ready' ? mode === 'managed' ? 'Save and open fhone' : 'Open fhone'
+    : installed ? 'Finish' : ownGateway ? 'Set up and connect' : 'Connect';
   item('submit').disabled = busy || (ownGateway && (!ready || (installed !== 'ready' && !tested)));
 }
 
@@ -103,6 +108,7 @@ function showRequirements(result) {
   ready = result.ok;
   installed = result.installed;
   needsAddress = result.remote === true;
+  item('proxy-target').value = result.proxyTarget ?? '';
   message('requirement-status', result.message);
   updateFields();
 }
@@ -171,13 +177,16 @@ function showTest(result) {
 }
 
 window.gatewaySetup.onProgress(text => message('status', text));
-window.gatewaySetup.read().then(({ origin, managed, issue, kde, handoff: fromOpenCode }) => {
+window.gatewaySetup.read().then(({ origin, managed, phoneOrigin, issue, kde, handoff: fromOpenCode }) => {
   handoff = fromOpenCode;
   if (handoff) {
     form.elements.mode.value = 'opencode';
     item('intro').textContent = 'Set up fhone for your OpenCode instance.';
   } else if (managed) form.elements.mode.value = 'managed';
   item('origin').value = origin;
+  item('allow-phone').checked = Boolean(phoneOrigin);
+  item('phone-origin').value = phoneOrigin ?? '';
+  item('advanced').open = Boolean(phoneOrigin);
   item('widget').hidden = handoff || !kde;
   message('error', issue);
   updateFields();
@@ -205,6 +214,10 @@ item('modes').addEventListener('change', () => {
 form.addEventListener('input', event => {
   if (event.target.name === 'mode' || currentMode() === 'connect') return;
   const id = event.target.id;
+  if (id === 'allow-phone' || id === 'phone-origin') {
+    updateFields();
+    return;
+  }
   if (['stt-url', 'stt-token'].includes(id)) item('stt-choices').replaceChildren();
   if (['tts-url', 'tts-token'].includes(id)) item('tts-choices').replaceChildren();
   if (['tts-url', 'tts-token', 'tts-model'].includes(id)) item('voices-choices').replaceChildren();
@@ -220,6 +233,9 @@ for (const button of helpButtons) {
 }
 item('console').addEventListener('click', () => {
   window.gatewaySetup.installHelp('console').catch(() => message('error', 'Could not open OpenCode Console.'));
+});
+item('phone-help').addEventListener('click', () => {
+  window.gatewaySetup.installHelp('phone').catch(() => message('error', 'Could not open the HTTPS setup guide.'));
 });
 for (const button of catalogButtons) {
   button.addEventListener('click', () => {
@@ -263,5 +279,6 @@ form.addEventListener('submit', event => {
   const choice = mode === 'connect'
     ? { mode, origin: item('origin').value, code: item('code').value }
     : { mode, config: installed === 'ready' ? undefined : draft(mode), verification };
+  if (mode === 'managed' && item('allow-phone').checked) choice.phoneOrigin = item('phone-origin').value;
   void run(() => window.gatewaySetup.save(choice), mode === 'connect' ? 'Connecting…' : 'Preparing the gateway…');
 });

@@ -111,6 +111,20 @@
           <datalist id="voices-choices"></datalist>
         </fieldset>
       </div>
+      <details id="advanced" hidden>
+        <summary>Advanced <span>Experimental</span></summary>
+        <fieldset id="phone-access" disabled>
+          <label><input id="allow-phone" type="checkbox"> Allow phone access</label>
+          <p>Pair a phone over private HTTPS while fhone runs on this computer.</p>
+          <fieldset id="phone-settings" disabled hidden>
+            <label for="proxy-target">Local proxy target</label>
+            <input id="proxy-target" type="url" readonly>
+            <label for="phone-origin">Private HTTPS address</label>
+            <input id="phone-origin" type="url" placeholder="https://fhone.example.com" spellcheck="false">
+            <button id="phone-help" class="help" type="button">How to configure HTTPS</button>
+          </fieldset>
+        </fieldset>
+      </details>
       <p id="catalog-status" role="status" hidden></p>
       <section id="test-result" aria-label="Connection test results" hidden>
         <ul id="test-details" aria-live="polite"></ul>

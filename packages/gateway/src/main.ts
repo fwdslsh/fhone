@@ -20,6 +20,7 @@ import { publicTask, Tasks } from './tasks';
 
 interface Peer {
   device?: string;
+  origin?: string;
   closed: boolean;
   deadline?: ReturnType<typeof setTimeout>;
   commands?: Promise<void>;
@@ -59,7 +60,9 @@ async function body(req: Request) {
   } finally { await reader.cancel().catch(() => undefined); }
 }
 
-export function createGateway(initialConfig: Config, store: Store, options: { port: number; hostname: string; webRoot: string; publicOrigin?: string }) {
+export function createGateway(initialConfig: Config, store: Store, options: {
+  port: number; hostname: string; webRoot: string; publicOrigin?: string; desktop?: boolean;
+}) {
   const config = { ...initialConfig, voice: { ...initialConfig.voice, providers: { ...initialConfig.voice.providers } } };
   const agents = new Map<string, AgentAdapter>(Object.entries(config.agents).map(([id, entry]) =>
     [id, entry.type === 'mock' ? new MockAgent(id, entry.delayMs, store) : entry.type === 'guardian' ? new GuardianAgent(id, entry) : new OpenCodeAgent(id, entry)]));
@@ -228,10 +231,15 @@ export function createGateway(initialConfig: Config, store: Store, options: { po
     ws.data.replaying = false;
     send(ws, freshEvent('replay.ready', presence(device)));
   }
-  function originAllowed(req: Request, url: URL) {
-    const origin = req.headers.get('origin');
-    if (origin) return origin === (options.publicOrigin ?? url.origin);
-    return false;
+  let phoneOrigin: URL | undefined;
+  function setPhoneOrigin(origin: string | null) {
+    const previous = phoneOrigin?.origin;
+    phoneOrigin = origin ? new URL(origin) : undefined;
+    if (previous && previous !== phoneOrigin?.origin) {
+      for (const peer of peers.values()) {
+        if (peer.data.origin === previous) peer.close(4003, 'Phone access changed');
+      }
+    }
   }
 
   const server = Bun.serve<Peer>({
@@ -239,17 +247,30 @@ export function createGateway(initialConfig: Config, store: Store, options: { po
     async fetch(req, server) {
       const url = new URL(req.url);
       const path = url.pathname;
+      const host = req.headers.get('host')?.toLowerCase();
+      const localHost = `127.0.0.1:${server.port}`;
+      const forwarded = req.headers.has('forwarded') || req.headers.has('x-forwarded-host') || req.headers.has('x-forwarded-proto');
+      const expected = options.desktop
+        ? host === localHost && !forwarded ? `http://${localHost}` : host === phoneOrigin?.host ? phoneOrigin?.origin : undefined
+        : options.publicOrigin ?? url.origin;
+      if (options.desktop && !expected && path !== '/readyz') return problem('Phone access is unavailable at this address', 403);
+      const origin = req.headers.get('origin');
       if (path === '/ws') {
-        if (!originAllowed(req, url)) return problem('Origin is not allowed', 403);
-        if (server.upgrade(req, { data: { closed: false, replaying: true, cursor: 0, queued: 0 } })) return;
+        if (!origin || origin !== expected) return problem('Origin is not allowed', 403);
+        if (server.upgrade(req, { data: { origin, closed: false, replaying: true, cursor: 0, queued: 0 } })) return;
         return problem('WebSocket upgrade required', 426);
       }
       if (path === '/healthz' || path === '/readyz') {
         if (path === '/readyz' && !await Bun.file(resolve(webRoot, 'index.html')).exists()) return problem('Web build is missing', 503);
-        return response({ ok: true });
+        const result = response({ ok: true });
+        if (options.desktop && path === '/readyz') {
+          result.headers.set('X-Fhone-Instance', store.instanceId);
+          if (host) result.headers.set('X-Fhone-Host', host);
+        }
+        return result;
       }
       if (path.startsWith('/api/')) {
-        if (req.headers.get('origin') && !originAllowed(req, url)) return problem('Origin is not allowed', 403);
+        if (origin && origin !== expected) return problem('Origin is not allowed', 403);
         try {
           if (path === '/api/pair' && req.method === 'POST') {
             const now = Date.now();
@@ -324,7 +345,9 @@ export function createGateway(initialConfig: Config, store: Store, options: { po
             return entry && entry.type === 'modular' ? response(await speechCatalog(entry)) : problem('Unknown modular provider', 404);
           }
           if (path === '/api/devices' && req.method === 'GET') return response(store.devices());
-          if (path === '/api/devices/pairing' && req.method === 'POST') return response(store.issueCode(device.id), 201);
+          if (path === '/api/devices/pairing' && req.method === 'POST') {
+            return response({ ...store.issueCode(device.id), url: phoneOrigin?.origin }, 201);
+          }
           const deviceId = path.match(/^\/api\/devices\/([^/]+)$/)?.[1];
           if (deviceId && apiId.test(deviceId) && req.method === 'DELETE') {
             if (!store.revoke(deviceId)) return problem('Device is unavailable', 404);
@@ -377,6 +400,10 @@ export function createGateway(initialConfig: Config, store: Store, options: { po
         ws.data.deadline.unref();
       },
       message(ws, message) {
+        if (options.desktop && ws.data.origin?.startsWith('https:') && ws.data.origin !== phoneOrigin?.origin) {
+          ws.close(4003, 'Phone access changed');
+          return;
+        }
         if (typeof message !== 'string') {
           if (ws.data.device && !ws.data.replaying && peers.get(ws.data.device) === ws) {
             const audio = decodeAudio(message, stream.input);
@@ -450,7 +477,7 @@ export function createGateway(initialConfig: Config, store: Store, options: { po
   }, 2000);
   revocations.unref();
   return {
-    server, tasks, sessions, canSetUpSpeech, setUpSpeech,
+    server, tasks, sessions, canSetUpSpeech, setUpSpeech, setPhoneOrigin,
     initialSpeechState() {
       if (firstSpeechProfile()) return 'unconfigured';
       const profile = store.profile('default');

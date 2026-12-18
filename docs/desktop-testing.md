@@ -32,5 +32,6 @@ Use a test OpenCode instance and speech endpoints. Local OpenCode setup restarts
 1. [ ] Launch a fresh desktop profile and select **Run on this computer**. Confirm it starts without Docker or OpenCode on `PATH`.
 2. [ ] Enter an OpenCode Console key with pay-as-you-go credits. Select **Test and preview**, then **Finish**. Start a conversation and check that a reply plays without entering a pairing code. For your own speech endpoints, enable **Use my own speech services** first.
 3. [ ] Quit fhone from the tray and confirm the dedicated OpenCode process exits. Relaunch and open your session from history. Confirm fhone kept the pairing and voice profile.
+4. [ ] With a private HTTPS proxy, enable [experimental phone access](desktop-phone-access.md). Pair and speak from the phone. Turn off phone access and confirm the phone disconnects while desktop voice still works.
 
-On Linux, build the plugin and OpenCode runtime as described in [desktop clients](clients.md), then run `xvfb-run -a bun tests/managed-desktop-smoke.ts` from the repo root. The automated test uses an isolated profile and local model and speech fixtures.
+On Linux, build the plugin and OpenCode runtime as described in [desktop clients](clients.md), install Playwright Chromium with `bunx playwright install chromium`, then run `xvfb-run -a bun tests/managed-desktop-smoke.ts` with `openssl` available. The test uses an isolated profile and local HTTPS, model, and speech fixtures.

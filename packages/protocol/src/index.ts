@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-export type PairingCode = { code: string; expires: number };
+export type PairingCode = { code: string; expires: number; url?: string };
 export const pairingCodePattern = /^[0-9a-f]{10}$/i;
 
 export function pairingLink(base: string, code: string) {

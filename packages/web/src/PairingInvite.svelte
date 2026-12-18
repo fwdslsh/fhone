@@ -8,7 +8,7 @@
   let copyField = $state<HTMLInputElement>();
 
   async function copy(kind: 'link' | 'code') {
-    const value = kind === 'link' ? pairingLink(location.origin, invite.code) : invite.code;
+    const value = kind === 'link' ? pairingLink(invite.url ?? location.origin, invite.code) : invite.code;
     try {
       await navigator.clipboard.writeText(value);
       copied = kind;

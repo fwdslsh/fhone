@@ -29,7 +29,7 @@ Each release includes a `SHA256SUMS` file. The macOS and Windows builds may prom
    | Use local OpenCode | OpenCode 2 installed on this computer and your speech services. Setup installs the plugin and restarts the local OpenCode background service. |
 
 
-For **Run on this computer**, enter your key, select **Test and preview**, then **Finish**. Fhone pairs the desktop automatically. Select **Use my own speech services** to enter separate endpoints and optionally connect an OpenAI chat model with an API key. Dedicated OpenCode keeps its settings, sessions, and gateway pairing in the desktop app’s data folder. It runs while fhone is in the tray and listens only on this computer. Use a shared gateway to pair a phone.
+For **Run on this computer**, enter your key, select **Test and preview**, then **Finish**. Fhone pairs the desktop automatically. Select **Use my own speech services** to enter separate endpoints and optionally connect an OpenAI chat model with an API key. Dedicated OpenCode runs while fhone is in the tray and keeps its settings, sessions, and pairing in the desktop app’s data folder. It can run alongside an existing OpenCode 1.x or 2.x installation. To pair a phone with this desktop, see [experimental phone access](desktop-phone-access.md).
 
 For Docker or a local OpenCode installation, follow the host check, then enter your transcription and speech addresses, including any API prefix such as `/v1`. Use **Find models** and **Find voices** for provider suggestions. Select **Test and preview** to hear a sample and verify transcription. Then select **Set up and connect** and follow the pairing prompt.
 

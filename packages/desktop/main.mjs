@@ -1,9 +1,9 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, screen, shell, systemPreferences, Tray } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, screen, shell, systemPreferences, Tray } from 'electron';
 import { createHash } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { join } from 'node:path';
-import { gatewayOrigin, matchesOrigin, readSettings, writeSettings } from './settings.mjs';
+import { gatewayOrigin, matchesOrigin, phoneGatewayOrigin, readSettings, writeSettings } from './settings.mjs';
 import { enrollDesktop, openCodeSetup, setupLink, speechConnection } from './opencode-setup.mjs';
 import { ManagedOpenCode, managedSpeech } from './managed-opencode.mjs';
 
@@ -22,7 +22,8 @@ const services = {
 const installLinks = new Map([
   ['docker', 'https://docs.docker.com/compose/install/'],
   ['opencode', 'https://opencode.ai/docs/#install'],
-  ['console', 'https://opencode.ai/console']
+  ['console', 'https://opencode.ai/console'],
+  ['phone', 'https://github.com/fwdslsh/fhone/blob/main/docs/desktop-phone-access.md']
 ]);
 let settingsFile;
 let settings;
@@ -167,6 +168,10 @@ async function confirmLink(window, value) {
   }
 }
 
+function startDedicated() {
+  return dedicated.start(settings.managed ? settings.phoneOrigin : undefined);
+}
+
 function openAssistant(pairingLink, enrollmentCode) {
   if (!settings.origin) {
     openSetup(settings.issue);
@@ -174,7 +179,7 @@ function openAssistant(pairingLink, enrollmentCode) {
   }
   if (settings.managed && dedicated.origin !== settings.origin) {
     const origin = settings.origin;
-    void dedicated.start().then(() => {
+    void startDedicated().then(() => {
       if (quitting || settings.origin !== origin || !settings.managed) return;
       if (dedicated.origin !== origin) throw new Error('The dedicated gateway address changed. Select Run on this computer to reconnect.');
       openAssistant(pairingLink, enrollmentCode);
@@ -292,7 +297,7 @@ function trayMenu() {
     { label: 'Keep on top', type: 'checkbox', checked: settings.keepOnTop, enabled: Boolean(settings.origin),
       click: (item) => keepOnTop(item.checked) },
     { label: 'Gateway setup…', click: () => openSetup() },
-    { label: 'Pair phone…', enabled: Boolean(settings.origin) && !settings.managed, click: pairPhone },
+    { label: 'Pair phone…', enabled: Boolean(settings.origin) && (!settings.managed || Boolean(settings.phoneOrigin)), click: pairPhone },
     { label: 'Reload fhone', enabled: Boolean(settings.origin), click: reloadGateway },
     { type: 'separator' },
     { label: 'Quit fhone', click: () => app.quit() }
@@ -337,7 +342,7 @@ async function start() {
 
   ipcMain.handle('gateway:read', (event) => {
     ensureSetupSender(event);
-    return { origin: settings.origin, managed: settings.managed, issue: setupIssue || settings.issue,
+    return { origin: settings.origin, managed: settings.managed, phoneOrigin: settings.phoneOrigin, issue: setupIssue || settings.issue,
       handoff: Boolean(setupInstance), kde: process.platform === 'linux' };
   });
   function setupStatus(connection, message) {
@@ -350,8 +355,8 @@ async function start() {
     ensureSetupSender(event);
     if (mode === 'managed' && !setupInstance) {
       try {
-        const connection = await dedicated.start();
-        return setupStatus(await connection.status(), 'Dedicated OpenCode is ready on this computer.');
+        const connection = await startDedicated();
+        return { ...setupStatus(await connection.status(), 'Dedicated OpenCode is ready on this computer.'), proxyTarget: dedicated.origin };
       } catch (error) {
         return { ok: false, message: error.message };
       }
@@ -396,7 +401,7 @@ async function start() {
     setupBusy = true;
     try {
       const managed = mode === 'managed' && !setupInstance;
-      const connection = managed ? await dedicated.start() : mode === 'opencode' ? setupConnection : undefined;
+      const connection = managed ? await startDedicated() : mode === 'opencode' ? setupConnection : undefined;
       if (connection) {
         if (action === 'preview') {
           let speech;
@@ -433,9 +438,12 @@ async function start() {
     let enrollmentCode;
     const dedicatedChoice = choice?.mode === 'managed' && !setupInstance;
     let managed = dedicatedChoice;
+    let rollbackPhone;
     setupBusy = true;
     try {
-      const connection = dedicatedChoice ? await dedicated.start() : choice?.mode === 'opencode' ? setupConnection : undefined;
+      const connection = dedicatedChoice ? await startDedicated() : choice?.mode === 'opencode' ? setupConnection : undefined;
+      const phoneOrigin = dedicatedChoice && choice.phoneOrigin !== undefined ? phoneGatewayOrigin(choice.phoneOrigin) : undefined;
+      if (dedicatedChoice) await dedicated.checkPhoneAddress(phoneOrigin, net.fetch);
       if (connection) {
         const config = choice.config;
         const speech = config && ((dedicatedChoice && managedSpeech(config)) || speechConnection(config));
@@ -461,23 +469,32 @@ async function start() {
         code = result.code;
       }
       if (code && !/^[0-9a-f]{10}$/i.test(code)) return 'Enter the 10-character pairing code.';
+      if (quitting || setup !== window) return;
+      if (dedicatedChoice && dedicated.phoneOrigin !== phoneOrigin) {
+        const previous = dedicated.phoneOrigin;
+        await dedicated.setPhoneOrigin(phoneOrigin);
+        rollbackPhone = () => dedicated.setPhoneOrigin(previous);
+      }
+      const shared = managed ? dedicated.phoneOrigin : undefined;
+      const updated = { origin, keepOnTop: settings.keepOnTop, ...(managed ? { managed: true } : {}),
+        ...(shared ? { phoneOrigin: shared } : {}) };
+      try {
+        writeSettings(settingsFile, updated);
+      } catch {
+        return 'The address could not be saved. Check that fhone can write to its settings folder.';
+      }
+      rollbackPhone = undefined;
+      if (origin !== settings.origin) assistant?.destroy();
+      settings = updated;
     } catch (error) {
       return error.message;
     } finally {
+      if (rollbackPhone) await rollbackPhone().catch(() => {});
       setupBusy = false;
     }
     if (quitting || setup !== window) return;
-    const updated = { origin, keepOnTop: settings.keepOnTop, ...(managed ? { managed: true } : {}) };
-    try {
-      writeSettings(settingsFile, updated);
-    } catch {
-      return 'The address could not be saved. Check that fhone can write to its settings folder.';
-    }
-    const changed = origin !== settings.origin;
-    settings = updated;
     if (process.platform === 'linux') tray.setContextMenu(trayMenu());
     window.close();
-    if (changed) assistant?.destroy();
     openAssistant(code ? new URL(`/#pair=${code}`, origin).href : undefined, enrollmentCode);
   });
   ipcMain.handle('gateway:widget', async (event) => {

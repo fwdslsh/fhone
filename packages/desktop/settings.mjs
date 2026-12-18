@@ -26,12 +26,26 @@ export function matchesOrigin(value, origin) {
   }
 }
 
+export function phoneGatewayOrigin(value) {
+  try {
+    const origin = gatewayOrigin(value);
+    const { protocol, hostname } = new URL(origin);
+    if (protocol === 'https:' && !/^(?:localhost$|.+\.localhost$|127\.|0\.0\.0\.0$|\[::1\]$)/i.test(hostname)) return origin;
+  } catch { /* Use the same explanation for missing addresses and invalid origins. */ }
+  throw new Error('Enter the private HTTPS address your phone will open, without a path or credentials.');
+}
+
 export function readSettings(path) {
   try {
     const saved = JSON.parse(readFileSync(path, 'utf8'));
     const origin = gatewayOrigin(saved.origin);
-    return { origin, keepOnTop: saved.keepOnTop === true,
-      ...(saved.managed === true && new URL(origin).hostname === '127.0.0.1' ? { managed: true } : {}) };
+    const settings = { origin, keepOnTop: saved.keepOnTop === true };
+    if (saved.managed !== true || !origin.startsWith('http://127.0.0.1:')) return settings;
+    let phoneOrigin;
+    if (saved.phoneOrigin) {
+      try { phoneOrigin = phoneGatewayOrigin(saved.phoneOrigin); } catch { /* Keep the local pairing. */ }
+    }
+    return { ...settings, managed: true, ...(phoneOrigin ? { phoneOrigin } : {}) };
   } catch (error) {
     return {
       origin: '',

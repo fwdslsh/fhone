@@ -30,10 +30,12 @@ const origin = z.url().transform((value, context) => {
 const optionsSchema = z.strictObject({
   hostname: z.string().min(1).default('127.0.0.1'),
   port: z.int().min(0).max(65_535).default(4174),
+  desktop: z.boolean().default(false),
   publicOrigin: origin.optional(),
   dataDir: absolutePath.optional(),
   configPath: absolutePath.optional()
-});
+}).refine(value => !value.desktop || (value.hostname === '127.0.0.1' && !value.publicOrigin),
+  'The desktop gateway must listen on 127.0.0.1 and configure phone access separately');
 
 const emptyInput = z.void();
 const rpc = Rpc.define({
@@ -48,6 +50,10 @@ const rpc = Rpc.define({
     },
     setup: {
       input: setupInput,
+      output: { type: 'object', additionalProperties: true }
+    },
+    phone: {
+      input: z.strictObject({ origin: origin.refine(value => value.startsWith('https://'), 'Use HTTPS').nullable() }),
       output: { type: 'object', additionalProperties: true }
     },
     pair: {
@@ -130,7 +136,7 @@ function serialize<T>(operation: () => Promise<T>): Promise<T> {
 
 async function acquire(options: z.output<typeof optionsSchema>) {
   const db = join(options.dataDir ?? defaultDataDir(), 'assistant.sqlite');
-  const key = JSON.stringify([options.hostname, options.port, options.publicOrigin, options.configPath, db]);
+  const key = JSON.stringify([options.hostname, options.port, options.publicOrigin, options.configPath, options.desktop, db]);
   return serialize(async () => {
     if (registry.running && registry.running.key !== key) {
       throw new Error('fhone is already running with different options. Configure it once for the OpenCode server.');
@@ -157,7 +163,8 @@ export default Plugin.define({
     if (typeof Bun === 'undefined') throw new Error('fhone requires an OpenCode server running on Bun.');
     const options = ctx.options ?? {};
     const installed = await Bun.file(setupConfig).exists();
-    const { running, release } = await acquire(optionsSchema.parse(installed ? { port: 4175, ...options } : options));
+    const config = optionsSchema.parse(installed ? { port: 4175, ...options } : options);
+    const { running, release } = await acquire(config);
     const registrations: { dispose: () => Promise<void> }[] = [];
     async function cleanup() {
       await Promise.allSettled(registrations.map(registration => registration.dispose()));
@@ -167,6 +174,11 @@ export default Plugin.define({
       registrations.push(await ctx.rpc.register(rpc, {
         status: async () => running.setup.status(),
         setup: async (input, context) => running.setup.handle(input, context.signal),
+        phone: async ({ origin }) => {
+          if (!config.desktop) return { issue: 'Phone access is configured by the gateway host.' };
+          running.gateway.setPhoneOrigin(origin);
+          return { ok: true };
+        },
         pair: async () => {
           const pairing = running.store.issueCode();
           return {

@@ -45,14 +45,15 @@ export class ManagedOpenCode {
 
   get origin() { return this.#current?.origin; }
   get connection() { return this.#current?.connection; }
+  get phoneOrigin() { return this.#current?.phoneOrigin; }
   get active() { return Boolean(this.#starting || this.#process || this.#stopping); }
 
-  async start() {
+  async start(phoneOrigin) {
     if (this.#stopping) await this.#stopping;
     if (this.#current) return this.#current.connection;
     if (this.#starting) return this.#starting.promise;
     const controller = new AbortController();
-    const promise = this.#launch(controller.signal).catch(async error => {
+    const promise = this.#launch(controller.signal, phoneOrigin).catch(async error => {
       await this.#stopChild();
       throw error;
     }).finally(() => { this.#starting = undefined; });
@@ -60,7 +61,7 @@ export class ManagedOpenCode {
     return promise;
   }
 
-  async #launch(signal) {
+  async #launch(signal, phoneOrigin) {
     const { directory, binary, plugin } = this;
     try {
       await Promise.all([access(binary), access(join(plugin, 'package.json'))]);
@@ -86,7 +87,7 @@ export class ManagedOpenCode {
     if (await Service.discover({ file, version: version => /^2\./.test(version) })) await Service.stop({ file });
     signal.throwIfAborted();
     const env = Object.fromEntries(Object.entries(process.env)
-      .filter(([key]) => !/^(OPENCODE_|ASSISTANT_|XDG_(CONFIG|STATE|DATA|CACHE)_HOME$|LOCALAPPDATA$)/i.test(key)));
+      .filter(([key]) => !/^(OPENCODE_|ASSISTANT_|XDG_(CONFIG|STATE|DATA|CACHE)_HOME$|HOME$|USERPROFILE$|(?:LOCAL)?APPDATA$)/i.test(key)));
     Object.assign(env, {
       HOME: home,
       USERPROFILE: home,
@@ -95,10 +96,11 @@ export class ManagedOpenCode {
       XDG_DATA_HOME: data,
       XDG_CACHE_HOME: join(directory, 'cache'),
       LOCALAPPDATA: data,
+      APPDATA: config,
       OPENCODE_CONFIG_DIR: join(config, 'opencode'),
       OPENCODE_DISABLE_AUTOUPDATE: 'true',
       OPENCODE_CONFIG_CONTENT: JSON.stringify({ plugins: [{ package: plugin, options: {
-        hostname: localhost, port, dataDir: join(directory, 'gateway')
+        hostname: localhost, port, desktop: true, dataDir: join(directory, 'gateway')
       } }] })
     });
     const child = spawn(binary, ['serve', '--service', '--hostname', localhost, '--port', '0'], {
@@ -127,11 +129,15 @@ export class ManagedOpenCode {
           const connection = await openCodeSetup(undefined, { url: url.origin, password: registration.password }, startup).catch(() => undefined);
           if (connection && connection.setup !== 'unavailable' && gatewayOrigin(connection.url) === origin) {
             if (previous === undefined) await writeFile(portFile, `${port}\n`, { mode: 0o600 });
+            if (phoneOrigin) {
+              const result = await connection.phone(phoneOrigin, startup);
+              if (!result.ok) throw new Error('Could not restore phone access.');
+            }
             startup.throwIfAborted();
             const client = OpenCode.make({ baseUrl: url.origin, headers: Service.headers({ url: url.origin, auth: {
               type: 'basic', username: 'opencode', password: registration.password
             } }) });
-            this.#current = { connection, client, origin };
+            this.#current = { connection, client, origin, phoneOrigin };
             return connection;
           }
         }
@@ -140,6 +146,29 @@ export class ManagedOpenCode {
     } catch {
       throw new Error('Dedicated OpenCode could not start. Try again and check that its local gateway port is available.');
     }
+  }
+
+  async checkPhoneAddress(origin, fetchAddress) {
+    if (!origin || origin === this.phoneOrigin) return;
+    const address = new URL('/readyz', origin);
+    try {
+      const result = await fetchAddress(address.href, {
+        credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(6000)
+      });
+      await result.body?.cancel();
+      if (result.ok && result.headers.get('X-Fhone-Instance') === this.connection?.instanceId &&
+          result.headers.get('X-Fhone-Host') === address.host) return;
+    } catch { /* Report transport, certificate, and proxy failures together. */ }
+    throw new Error('Could not verify the private HTTPS address. Check the certificate and proxy target, and preserve the original Host header.');
+  }
+
+  async setPhoneOrigin(origin) {
+    const running = this.#current;
+    if (!running) throw new Error('Start dedicated OpenCode first.');
+    if (running.phoneOrigin === origin) return;
+    const result = await running.connection.phone(origin);
+    if (!result.ok) throw new Error('Could not update phone access.');
+    running.phoneOrigin = origin;
   }
 
   async checkModel(input, customSpeech) {

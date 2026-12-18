@@ -1,5 +1,9 @@
-import { _electron, expect, type ElectronApplication } from '@playwright/test';
+import { _electron, chromium, expect, type Browser, type ElectronApplication } from '@playwright/test';
+import { execFileSync } from 'node:child_process';
+import { createHash, X509Certificate } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { request as proxyRequest } from 'node:http';
+import { createServer as createHttpsServer } from 'node:https';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -36,10 +40,55 @@ const provider = Bun.serve({
 });
 
 let application: ElectronApplication | undefined;
+let phone: Browser | undefined;
+let proxy: ReturnType<typeof createHttpsServer> | undefined;
+let proxyTarget: string;
+let httpsArgs: string[] = [];
+
+async function startProxy() {
+  const keyPath = join(temporary, 'proxy.key');
+  const certPath = join(temporary, 'proxy.pem');
+  execFileSync('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes',
+    '-days', '1', '-subj', '/CN=fhone.test', '-addext', 'subjectAltName=DNS:fhone.test', '-keyout', keyPath, '-out', certPath], { stdio: 'ignore' });
+  const cert = await readFile(certPath);
+  const publicKey = new X509Certificate(cert).publicKey.export({ type: 'spki', format: 'der' });
+  const fingerprint = createHash('sha256').update(publicKey).digest('base64');
+  httpsArgs = ['--host-resolver-rules=MAP fhone.test 127.0.0.1', `--ignore-certificate-errors-spki-list=${fingerprint}`];
+  const forward = (incoming: import('node:http').IncomingMessage) => proxyRequest(new URL(incoming.url!, proxyTarget), {
+    method: incoming.method, headers: { ...incoming.headers, 'x-forwarded-proto': 'https' }
+  });
+  const server = createHttpsServer({ cert, key: await readFile(keyPath) }, (incoming, response) => {
+    const upstream = forward(incoming);
+    upstream.on('response', result => {
+      response.writeHead(result.statusCode!, result.headers);
+      result.pipe(response);
+    });
+    upstream.on('error', () => response.writeHead(502).end());
+    incoming.pipe(upstream);
+  });
+  server.on('upgrade', (incoming, client, first) => {
+    const upstream = forward(incoming);
+    upstream.on('upgrade', (result, socket, remainder) => {
+      client.write(`HTTP/1.1 101 Switching Protocols\r\n${Object.entries(result.headers).map(([name, value]) => `${name}: ${value}`).join('\r\n')}\r\n\r\n`);
+      if (remainder.length) client.write(remainder);
+      if (first.length) socket.write(first);
+      client.on('close', () => socket.destroy());
+      socket.on('close', () => client.destroy());
+      client.pipe(socket).pipe(client);
+    });
+    upstream.on('response', () => client.destroy());
+    upstream.on('error', () => client.destroy());
+    upstream.end();
+  });
+  await new Promise<void>(done => server.listen(0, '127.0.0.1', done));
+  proxy = server;
+  return `https://fhone.test:${(server.address() as import('node:net').AddressInfo).port}`;
+}
+
 async function launch() {
   application = await _electron.launch({
     executablePath: process.env.FHONE_TEST_ELECTRON ?? desktopRequire('electron'),
-    args: [resolve('packages/desktop'), '--use-fake-device-for-media-stream'],
+    args: [resolve('packages/desktop'), '--use-fake-device-for-media-stream', ...httpsArgs],
     env: { ...process.env, XDG_CONFIG_HOME: temporary, PATH: '/usr/bin:/bin' }
   });
   return application.firstWindow();
@@ -54,6 +103,8 @@ async function expectStopped(origin: string) {
 }
 
 try {
+  const phoneOrigin = await startProxy();
+  proxyTarget = provider.url.origin;
   const config = join(managed, 'config', 'opencode');
   await mkdir(config, { recursive: true });
   await writeFile(join(config, 'opencode.json'), JSON.stringify({
@@ -81,6 +132,14 @@ try {
   await setup.getByRole('button', { name: 'Test and preview' }).click();
   await expect(setup.getByText('Transcription verified.')).toBeVisible();
   await expect(setup.locator('audio')).toHaveAttribute('src', /^blob:/);
+  await setup.getByText('Advanced Experimental').click();
+  await expect(setup.getByLabel('Allow phone access')).not.toBeChecked();
+  await setup.getByLabel('Allow phone access').check();
+  const target = await setup.getByLabel('Local proxy target').inputValue();
+  await setup.getByLabel('Private HTTPS address').fill(phoneOrigin);
+  await setup.getByRole('button', { name: 'Finish', exact: true }).click();
+  await expect(setup.getByRole('alert')).toContainText('Could not verify the private HTTPS address');
+  proxyTarget = target;
   const next = application!.waitForEvent('window');
   await setup.getByRole('button', { name: 'Finish', exact: true }).click();
   const voice = await next;
@@ -96,6 +155,26 @@ try {
   await voice.getByRole('button', { name: 'Send message' }).click();
   await expect(voice.getByText(reply, { exact: true })).toBeVisible({ timeout: 15_000 });
   await expect.poll(() => speech.some(text => text.includes(reply))).toBe(true);
+  await voice.getByRole('button', { name: 'Back to voice' }).click();
+  await voice.getByRole('button', { name: 'End conversation' }).click();
+
+  const inviteResponse = await fetch(new URL('/api/devices/pairing', origin), {
+    method: 'POST', headers: { Authorization: `Bearer ${token}` }
+  });
+  const invite = await inviteResponse.json() as { code: string; url: string };
+  expect(invite.url).toBe(phoneOrigin);
+  phone = await chromium.launch({ headless: false, args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', ...httpsArgs] });
+  const handset = await phone.newPage({ permissions: ['microphone'], viewport: { width: 390, height: 780 }, isMobile: true });
+  await handset.goto(`${invite.url}/#pair=${invite.code}`);
+  await handset.getByRole('button', { name: 'Pair device' }).click();
+  await handset.getByRole('button', { name: 'Start conversation' }).click();
+  await expect(handset.getByText('Mic live', { exact: true })).toBeVisible();
+  const replies = speech.filter(text => text.includes(reply)).length;
+  await handset.getByRole('button', { name: 'Open transcript' }).click();
+  await handset.getByLabel('Message', { exact: true }).fill('Check the dedicated assistant from my phone');
+  await handset.getByRole('button', { name: 'Send message' }).click();
+  await expect(handset.getByText(reply, { exact: true })).toBeVisible({ timeout: 15_000 });
+  await expect.poll(() => speech.filter(text => text.includes(reply)).length).toBeGreaterThan(replies);
 
   await application!.close();
   await Promise.all([expectStopped(origin), expectStopped(first.url)]);
@@ -103,6 +182,8 @@ try {
   await expect(reopened.getByRole('button', { name: 'Start conversation' })).toBeEnabled({ timeout: 30_000 });
   expect(new URL(reopened.url()).origin).toBe(origin);
   expect(await reopened.evaluate(() => localStorage.getItem('assistant.device-token'))).toBe(token);
+  await handset.reload();
+  await expect(handset.getByRole('button', { name: 'Start conversation' })).toBeEnabled();
   const restarted = await service();
   expect(restarted.pid).not.toBe(first.pid);
   const result = await fetch(new URL('/api/opencode-instances/local/sessions', origin), {
@@ -124,9 +205,20 @@ try {
   await expect(reopened.getByRole('button', { name: 'Start conversation' })).toBeEnabled();
   await expect.poll(() => application!.windows().length).toBe(1);
   expect((await fetch(origin)).ok).toBe(true);
-  console.log('Verified dedicated startup, private OpenCode authentication, voice preview, automatic pairing, chat to speech, shutdown, and restart.');
+  const disable = await fetch(new URL('/api/rpc/fhone/phone', restarted.url), {
+    method: 'POST', headers: { 'Content-Type': 'application/json',
+      Authorization: `Basic ${Buffer.from(`opencode:${restarted.password}`).toString('base64')}` },
+    body: JSON.stringify({ input: { origin: null } })
+  });
+  expect(disable.ok).toBe(true);
+  expect((await handset.reload())?.status()).toBe(403);
+  expect((await fetch(origin)).ok).toBe(true);
+  console.log('Verified dedicated startup, local voice, HTTPS phone pairing and microphone, shutdown, restart, and disabling phone access.');
 } finally {
+  await phone?.close();
   await application?.close();
+  proxy?.closeAllConnections();
+  proxy?.close();
   await provider.stop(true);
   await rm(temporary, { recursive: true, force: true });
 }

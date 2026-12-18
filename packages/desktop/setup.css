@@ -25,7 +25,12 @@ label span { color: var(--muted); font-weight: 400; }
 #connect { border: 0; padding: 3px 0; }
 input, select, button { border-radius: 6px; font: inherit; }
 input:not([type=radio], [type=checkbox]), select { min-width: 0; padding: 8px 10px; border: 1px solid var(--border); background: #202d24; color: inherit; }
-#managed input[type=checkbox] { accent-color: var(--accent); }
+input[type=checkbox] { accent-color: var(--accent); }
+#advanced { border: 1px solid var(--border); border-radius: 9px; }
+#advanced summary { padding: 10px 12px; cursor: pointer; font-weight: 620; }
+#advanced summary span { margin-inline-start: 4px; color: var(--muted); font-weight: 400; }
+#phone-access, #phone-settings { border: 0; padding: 0; }
+#phone-access { padding: 0 12px 12px; }
 footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 5px; }
 button { padding: 9px 15px; color: #19291e; background: var(--accent); border: 1px solid transparent; font-weight: 670; cursor: pointer; }
 button:disabled { opacity: .55; cursor: default; }

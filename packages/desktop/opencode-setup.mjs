@@ -54,6 +54,7 @@ export async function openCodeSetup(instanceId, remote, signal) {
   return {
     ...status, openCodeOrigin: origin,
     status: () => request('status', undefined, 8500),
+    phone: (origin, abort) => request('phone', { origin: origin ?? null }, 5000, abort),
     check: (input) => request('setup', { ...input, instanceId: status.instanceId }, 60_000)
   };
 }
