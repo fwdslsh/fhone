@@ -1,0 +1,25 @@
+# Use fhone
+
+## Continue a conversation
+
+Use the clock button in **Voice** or **Transcript** to browse OpenCode sessions by instance. Opening a session restores its recent transcript and assistant profile. If the session started outside fhone, choose a profile for that instance and fhone remembers it when you continue. Select **New conversation** to start fresh.
+
+Speak or type into the same native OpenCode session. **Enable microphone** keeps the context from your typed messages. Speak over a reply or select **Interrupt playback** to cut in. **End conversation** closes the microphone and ends the local voice session.
+
+If the selected assistant already has an active conversation on another paired device, **Take over** moves microphone and playback to this device while keeping the same session and work in progress. Other profiles can run independently on other devices.
+
+## Choose an assistant and voice
+
+Use the assistant picker in **Voice** or **Transcript** to switch profiles. Switching profiles ends the active voice conversation and sends your next message to the selected assistant.
+
+In **Settings → OpenCode**, choose an instance and optionally set its working directory, agent, or provider and model. Profiles can share one OpenCode instance. Connection, agent, and model changes apply to the next conversation.
+
+In **Settings → Profile**, edit the **Persona prompt**, language, and **Voice ID**. **Settings → Audio** controls the speech provider and models, microphone, speakers, and listening settings. You can type model IDs even when a provider has no catalog. Voice and persona changes apply on the next turn.
+
+On Android, use the speaker and handset icons beside **Settings** to choose speakerphone or earpiece. Adjust **Speaker volume** under **Settings → Audio**. fhone remembers the route and volume on that device.
+
+A profile export references its OpenCode connection by ID. To import a profile into another gateway, register the connection there and use its ID in the exported JSON. Credentials stay in the gateway database.
+
+## Review work
+
+Open **Transcript** to see the conversation, answer OpenCode permission requests, or complete forms. Tool work can get a brief spoken acknowledgment followed by a summary or blocker. Open **Task History** from the transcript to see background work.

@@ -34,7 +34,7 @@ popd
 exit /b 0
 
 :docker_missing
-echo Install Docker Desktop, then open Start fhone again.
+echo Install Docker Desktop, then open setup.cmd again.
 goto close_error
 
 :docker_stopped

@@ -6,7 +6,34 @@ To use the browser microphone on another device, serve fhone over a private or a
 
 ## Configure services ahead of time
 
-Copy [config.standalone.example.yaml](../config.standalone.example.yaml) to `config.local.yaml` and enter your services. Put the environment variables referenced in that YAML in a private `.env.fhone` file. Save this example as `compose.override.yaml` next to `compose.yaml`, then start fhone with the usual launcher. Compose loads the override automatically.
+Save this example as `config.local.yaml` and enter your service URLs and model IDs. Put the referenced credentials in a private `.env.fhone` file. If a service has no authentication, remove its `token` or `password` field.
+
+```yaml
+voice:
+  default: speech
+  providers:
+    speech:
+      type: modular
+      stt:
+        url: https://transcription.example.com/v1
+        model: whisper-1
+        token: '${FHONE_STT_TOKEN}'
+      tts:
+        url: https://speech.example.com/v1
+        model: tts-1
+        token: '${FHONE_TTS_TOKEN}'
+      voices: [alloy]
+agents:
+  primary:
+    type: opencode
+    url: https://opencode.example.com
+    username: opencode
+    password: '${FHONE_OPENCODE_PASSWORD}'
+projects:
+  default: { adapter: primary }
+```
+
+Save the following as `compose.override.yaml` next to `compose.yaml` and start fhone with the setup launcher. Compose loads the override automatically.
 
 ```yaml
 services:
@@ -39,8 +66,8 @@ Use service addresses that the container can reach and a config file its unprivi
 ## Automate setup or package a release
 
 ```sh
-./setup.sh --json
-./setup.sh pair --json
+bash setup.command --json
+bash setup.command pair --json
 ```
 
 Standard output contains `url`, `code`, `pairUrl`, and `expires` in Unix milliseconds. Status messages go to stderr. Pairing links expire in five minutes. Set `ASSISTANT_ORIGIN` to an address reachable from the device opening the link.

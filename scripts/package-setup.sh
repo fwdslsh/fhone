@@ -13,7 +13,7 @@ stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
 bundle="$stage/fhone-setup"
 mkdir -p "$bundle/docs"
-cp -p "$root/setup.sh" "$root/start-fhone.command" "$root/start-fhone.cmd" "$root/compose.yaml" "$root/config.standalone.example.yaml" "$bundle/"
+cp -p "$root/setup.command" "$root/setup.cmd" "$root/compose.yaml" "$bundle/"
 cp -p "$root/LICENSE" "$bundle/"
 cp -p "$root/docs/setup.md" "$bundle/README.md"
 cp -p "$root/docs/deployment.md" "$root/docs/licenses.md" "$bundle/docs/"

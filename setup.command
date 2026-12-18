@@ -3,12 +3,12 @@ set -euo pipefail
 
 usage() {
   cat <<'HELP'
-Usage: ./setup.sh [setup | pair] [--json] [--no-open]
+Usage: ./setup.command [setup | pair] [--json] [--no-open]
 
   setup          Start fhone and open browser setup (default)
   pair           Get another code from a running installation
   --json         Print the URL, code, expiry and pairing link as JSON
-  --no-open      Print the URL without opening the browser
+  --no-open      Print the URL and code without opening the browser
 HELP
 }
 
@@ -57,7 +57,7 @@ if [[ "$action" == setup ]]; then
     fail 'fhone did not start. Review the Docker message above. If the port is occupied, retry with FHONE_PORT=4175.'
 fi
 
-address=$(docker compose port fhone 4174) || fail 'Start fhone with ./setup.sh before requesting a pairing code.'
+address=$(docker compose port fhone 4174) || fail 'Start fhone with ./setup.command before requesting a pairing code.'
 url="http://localhost:${address##*:}/"
 if $open_browser && [[ "$action" == setup && -t 1 ]]; then
   browser=
