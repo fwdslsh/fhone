@@ -142,7 +142,10 @@ jobs:
           container=$(docker run -d -p 127.0.0.1::4174 "$image")
           trap 'docker rm -f "$container" > /dev/null' EXIT
           address=$(docker port "$container" 4174/tcp)
-          curl --fail --silent --show-error --retry 15 --retry-connrefused --retry-delay 1 "http://$address/readyz"
+          if ! curl --fail --silent --show-error --max-time 3 --retry 15 --retry-all-errors --retry-delay 1 "http://$address/readyz"; then
+            docker logs "$container"
+            exit 1
+          fi
           mkdir release
           docker image save "$image" | gzip -1 > "release/fhone-$VERSION-docker-linux-$ARCH.tar.gz"
       - uses: actions/upload-artifact@v7
