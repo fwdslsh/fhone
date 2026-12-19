@@ -30,6 +30,8 @@
         <fieldset id="existing" class="choices" aria-label="Existing connection" disabled hidden>
           <button type="button" data-route="connect" aria-labelledby="gateway-label" aria-describedby="gateway-description">
             <strong id="gateway-label">Pairing link or fhone address</strong><small id="gateway-description">Use a fhone setup you already have, here or on another device.</small></button>
+          <button type="button" data-route="fhold" aria-labelledby="fhold-label" aria-describedby="fhold-description">
+            <strong id="fhold-label">Use an existing fHold Assistant</strong><small id="fhold-description">Find and pair with a running Assistant on this computer.</small></button>
           <button type="button" data-route="opencode" aria-labelledby="local-label" aria-describedby="local-description">
             <strong id="local-label">OpenCode on this computer</strong><small id="local-description">Use the OpenCode 2 installation you already have here.</small></button>
           <button type="button" data-route="opencode-remote" aria-labelledby="remote-label" aria-describedby="remote-description">
@@ -43,9 +45,15 @@
             <label for="code">Separate pairing code <span>optional</span></label>
             <input id="code" type="text" maxlength="10" autocomplete="one-time-code" spellcheck="false">
           </fieldset>
+          <fieldset id="fhold" disabled hidden>
+            <label for="fhold-assistant">fHold Assistant</label>
+            <select id="fhold-assistant" required></select>
+          </fieldset>
           <section id="requirements" aria-label="Host requirements" hidden>
             <p id="requirement-status" role="status"></p>
+            <ul id="fhold-unavailable" aria-label="Unavailable fHold Assistants" hidden></ul>
             <button id="retry" class="secondary" type="button">Check again</button>
+            <button id="fhold-link" class="help" type="button" hidden>Use a pairing link or saved address</button>
             <button class="help" type="button" data-help="docker" hidden>Docker install instructions</button>
             <button class="help" type="button" data-help="opencode" hidden>OpenCode install instructions</button>
           </section>

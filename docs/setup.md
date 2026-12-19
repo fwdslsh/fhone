@@ -27,12 +27,15 @@ Each release includes a `SHA256SUMS` file. The macOS and Windows builds may prom
    | **Connect to an existing setup → Pairing link or fhone address** | Paste the complete pairing link, or enter the fhone address and a separate code if you have one. Select **Connect**, then **Pair device** if prompted. |
    | **Connect to an existing setup → OpenCode on this computer** | OpenCode 2 installed here. If needed, fhone installs the plugin and restarts the OpenCode service when you finish. |
    | **Connect to an existing setup → OpenCode on another computer** | An OpenCode 2 server with the fhone plugin. Enter the OpenCode server’s HTTPS address and password. |
+   | **Connect to an existing setup → Use an existing fHold Assistant** | A running local Docker Assistant with its fhone gateway enabled. Select the Assistant and choose **Open fhone** to pair. |
    | **Host fhone with Docker** | Docker Compose and an OpenCode 2 server the container can reach. |
 
 3. With OpenCode on this computer, keep **On this computer** under **Speech**. Select **Continue → Try speaking**, allow the microphone, and say a short phrase. Select **Send recording** or wait for the recording to end. OpenCode answers aloud before you pair. **Test and preview** checks with a preset sample instead. Select **Finish** after either test succeeds.
 4. Docker and a newly installed local OpenCode plugin open the pairing screen with the code filled in. A configured gateway offers **Open fhone** or **Save and open fhone**.
 
 See the [setup workflow diagram](setup-workflow.md) for the steps and options on each path.
+
+For a local fHold Assistant with its gateway off, enable it under **System → Remote workers** in fHold Admin and apply the restart. Then choose **Check again** in fhone. For an Assistant on another computer, use its fhone pairing link. A previously paired gateway can be opened using its saved address.
 
 Local speech uses English models downloaded once when you first play a sample or run the test, about 128 MB. Choose a **Local voice** and select **Play sample** to hear Pocket TTS before testing the whole conversation. **Import voice** copies a WAV to this desktop and previews it. The desktop processes microphone audio and playback, and OpenCode receives the transcript. The chat model can still require its own credentials or internet access. Keep the desktop app running while other paired devices use its local speech. Docker and remote OpenCode use speech services reachable from their own host.
 

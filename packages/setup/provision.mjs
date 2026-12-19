@@ -169,6 +169,76 @@ async function ready(url) {
   }
 }
 
+const fholdSource = 'https://github.com/fwdslsh/fhold';
+const dockerId = /^[a-f0-9]{64}$/;
+const fholdInspect = [
+  '{{json .Id}}', '{{json .State.Running}}', '{{json (index .Config.Labels "org.opencontainers.image.source")}}',
+  '{{json (index .Config.Labels "com.docker.compose.service")}}', '{{json (index .Config.Labels "com.docker.compose.project")}}',
+  '{{json (index .NetworkSettings.Ports "4174/tcp")}}'
+].join(',');
+
+async function localDocker() {
+  const check = { timeout: 5_000 };
+  const context = process.env.DOCKER_CONTEXT || (!process.env.DOCKER_HOST
+    ? await run('docker', ['context', 'show'], check) : '');
+  const host = context ? await run('docker', ['context', 'inspect', '--format', '{{.Endpoints.docker.Host}}', context], check)
+    : process.env.DOCKER_HOST;
+  if (!/^(unix|npipe):\/\/./.test(host ?? '')) {
+    throw new Error('Choose a local Docker context to find fHold on this computer.');
+  }
+  const target = context ? ['--context', context] : ['--host', host];
+  return (args, options) => run('docker', [...target, ...args], { ...check, ...options });
+}
+
+async function inspectFhold(docker, ids) {
+  const output = await docker(['inspect', '--type', 'container', '--format', `[${fholdInspect}]`, ...ids]);
+  return output.split('\n').flatMap(line => {
+    const [id, running, source, service, name, ports] = JSON.parse(line);
+    if (!ids.includes(id) || !running || source !== fholdSource || service !== 'assistant' || !name) return [];
+    const binding = ports?.find(entry => entry.HostIp === '127.0.0.1' && /^\d{1,5}$/.test(entry.HostPort));
+    const port = Number(binding?.HostPort);
+    return [{ id, name, ...(port > 0 && port <= 65535 ? { origin: `http://127.0.0.1:${port}` } : {}) }];
+  });
+}
+
+export async function findFholdGateways() {
+  const docker = await localDocker();
+  const listed = await docker(['ps', '--no-trunc', '--format', '{{.ID}}',
+    '--filter', `label=org.opencontainers.image.source=${fholdSource}`, '--filter', 'label=com.docker.compose.service=assistant'], {
+    diagnose: stderr => permissionIssue.test(stderr)
+      ? 'Docker denied access. Check this account’s Docker permissions and try again.'
+      : 'Could not reach Docker. Start Docker and try again.'
+  });
+  const ids = listed.split('\n').filter(id => dockerId.test(id));
+  if (!ids.length) return [];
+  const assistants = (await inspectFhold(docker, ids)).sort((a, b) => a.name.localeCompare(b.name));
+  return Promise.all(assistants.map(async ({ id, name, origin }) => ({
+    id, name, origin, state: !origin ? 'disabled' : await ready(origin) ? 'ready' : 'unavailable'
+  })));
+}
+
+export async function pairFholdGateway(id) {
+  if (typeof id !== 'string' || !dockerId.test(id)) throw new Error('Choose a running fHold Assistant.');
+  const docker = await localDocker();
+  const [assistant] = await inspectFhold(docker, [id]);
+  if (!assistant?.origin || !await ready(assistant.origin)) {
+    throw new Error('This fHold gateway is unavailable. Check it in fHold Admin and try again.');
+  }
+  const output = await docker(['exec', id, 'fhold-fhone-pair'], {
+    timeout: 12_000, progress: 'fHold could not issue a pairing code. Check that its fhone gateway is enabled.'
+  });
+  let paired;
+  try {
+    paired = pairing(JSON.parse(output));
+  } catch {
+    throw new Error('fHold returned an invalid pairing link. Check the gateway in fHold Admin.');
+  }
+  if (new URL(paired.url).origin !== assistant.origin || paired.expires <= Date.now()) {
+    throw new Error('fHold returned an unexpected pairing link. Check the gateway in fHold Admin.');
+  }
+  return paired;
+}
+
 async function dockerCompose(options) {
   const { root } = options;
   const env = { ...toolEnvironment() };

@@ -2,6 +2,7 @@ const item = id => document.getElementById(id);
 const form = document.querySelector('form');
 const routes = {
   connect: ['Connect to fhone', 'Paste your pairing link, or enter the address of an existing fhone setup.'],
+  fhold: ['Connect to fHold', 'Choose a running Assistant to pair with its voice gateway.'],
   opencode: ['Find your OpenCode installation', 'Fhone checks for OpenCode 2 on this computer.'],
   'opencode-remote': ['Connect to your OpenCode server', 'Enter the HTTPS address and password for OpenCode 2. The server needs the fhone plugin.'],
   managed: ['Start dedicated OpenCode', 'Fhone runs its bundled OpenCode 2 in a private workspace.'],
@@ -27,6 +28,7 @@ let savedKeys = [];
 let rememberedKey;
 let localAvailable = false;
 let detectedRoute = false;
+let savedOrigin = '';
 let recording;
 const speechChoices = new Map();
 const manualKeys = new Map();
@@ -70,7 +72,7 @@ function active(id, visible, disabled = !visible) {
 function steps() {
   const labels = handoff ? [] : fromExisting ? ['start', 'existing'] : ['start'];
   if (!skipConnection) labels.push('connection');
-  if (mode !== 'connect') {
+  if (mode !== 'connect' && mode !== 'fhold') {
     if (installed !== 'ready') labels.push('voice');
     labels.push('finish');
   }
@@ -82,6 +84,7 @@ function updateFields() {
   const connection = step === 'connection';
   const voice = step === 'voice';
   const finish = step === 'finish';
+  const fhold = connection && mode === 'fhold';
   const hosted = installed === 'ready';
   const saved = selectedKey();
   const provider = item('saved-key').value;
@@ -120,15 +123,20 @@ function updateFields() {
   active('existing', step === 'existing');
   active('connection-step', connection);
   active('connect', connection && mode === 'connect', !connection || mode !== 'connect' || busy);
+  const fholdPicker = item('fhold-assistant');
+  active('fhold', fhold && !checking && fholdPicker.options.length > 0, !fhold || !ready || busy);
   active('requirements', connection && mode !== 'connect' && (checking || !needsAddress));
   active('remote-opencode', connection && needsAddress, !connection || !needsAddress || busy);
   active('docker', connection && mode === 'docker' && ready, !connection || mode !== 'docker' || !ready || busy);
   active('opencode', connection && mode === 'opencode' && ready && !installed);
   active('basic', connection && mode === 'docker' && auth === 'basic');
   active('bearer', connection && mode === 'docker' && auth === 'bearer');
-  item('retry').hidden = checking || needsAddress || (ready && !manualConnection);
+  item('retry').hidden = checking || needsAddress || (ready && !manualConnection && !fhold);
   item('retry').disabled = busy;
-  item('retry').textContent = ready ? 'Use a different server' : 'Check again';
+  item('retry').textContent = ready && !fhold ? 'Use a different server' : 'Check again';
+  item('fhold-link').hidden = !fhold;
+  item('fhold-link').disabled = busy;
+  item('fhold-unavailable').hidden = !fhold || checking || !item('fhold-unavailable').childElementCount;
   for (const button of document.querySelectorAll('#requirements [data-help]')) {
     button.hidden = checking || ready || button.dataset.help !== mode;
   }
@@ -168,10 +176,11 @@ function updateFields() {
   item('test').classList.toggle('secondary', tested || localAvailable);
   item('submit').hidden = choosing || (finish && !hosted && !tested);
   item('submit').textContent = connection && mode === 'connect' ? 'Connect'
-    : connection && needsAddress ? 'Connect to OpenCode'
+    : fhold ? 'Open fhone' : connection && needsAddress ? 'Connect to OpenCode'
       : finish ? hosted ? mode === 'managed' ? 'Save and open fhone' : 'Open fhone' : 'Finish'
         : 'Continue';
   item('submit').disabled = choosing || busy || Boolean(recording) || checking ||
+    (fhold && !fholdPicker.value) ||
     (connection && mode !== 'connect' && !ready && !needsAddress) || (finish && !hosted && !tested);
   updateActions();
 }
@@ -222,7 +231,8 @@ async function requirements() {
   resetTest();
   updateFields();
   if (mode === 'connect') return;
-  message('requirement-status', mode === 'managed' ? 'Starting dedicated OpenCode…' : 'Checking the connection…');
+  message('requirement-status', mode === 'managed' ? 'Starting dedicated OpenCode…'
+    : mode === 'fhold' ? 'Looking for running fHold Assistants…' : 'Checking the connection…');
   try {
     const result = await window.gatewaySetup.requirements(mode);
     if (request !== requirementRequest) return;
@@ -246,6 +256,26 @@ function showRequirements(result) {
   installed = result.installed;
   needsAddress = result.remote === true;
   localAvailable = result.localSpeech === true;
+  if (mode === 'fhold') {
+    const picker = item('fhold-assistant');
+    const previous = picker.value;
+    const assistants = result.assistants ?? [];
+    const available = assistants.filter(({ state }) => state === 'ready');
+    picker.replaceChildren(...available.map(({ id, name }) => new Option(name, id)));
+    picker.value = (available.find(({ id }) => id === previous)
+      ?? available.find(({ origin }) => origin === savedOrigin) ?? available[0])?.id ?? '';
+    item('fhold-unavailable').replaceChildren(...assistants.filter(({ state }) => state !== 'ready').map(({ name, state }) => {
+      const entry = document.createElement('li');
+      entry.textContent = `${name} · ${state === 'disabled' ? 'voice gateway off' : 'voice gateway unavailable'}`;
+      return entry;
+    }));
+    if (assistants.some(({ state }) => state === 'disabled')) {
+      message('requirement-status', 'To connect an Assistant with its gateway off, enable fhone under System → Remote workers in fHold Admin.');
+    } else {
+      message('requirement-status', result.message || (ready ? '' : 'Check that the fhone gateway is running in fHold Admin.'));
+    }
+    return;
+  }
   if (mode === 'managed') {
     savedKeys = result.savedKeys ?? [];
     item('saved-key').replaceChildren(new Option('Use OpenCode’s default model', 'default'), ...savedKeys.map(key =>
@@ -338,6 +368,7 @@ window.gatewaySetup.read().then(({ origin, managed, phoneOrigin, issue, kde: has
   handoff = fromOpenCode;
   kde = hasKde;
   loaded = true;
+  savedOrigin = origin;
   item('origin').value = origin;
   item('allow-phone').checked = Boolean(phoneOrigin);
   item('phone-origin').value = phoneOrigin ?? '';
@@ -384,6 +415,12 @@ item('back').addEventListener('click', () => {
   go(previous);
 });
 item('retry').addEventListener('click', () => void requirements());
+item('fhold-link').addEventListener('click', () => {
+  ++requirementRequest;
+  checking = false;
+  mode = 'connect';
+  go('connection');
+});
 
 form.addEventListener('input', event => {
   const id = event.target.id;
@@ -542,9 +579,10 @@ function afterConnection() {
 function save() {
   const choice = mode === 'connect'
     ? { mode, origin: item('origin').value, code: item('code').value }
-    : { mode, config: installed === 'ready' ? undefined : draft(mode), verification };
+    : mode === 'fhold' ? { mode, assistant: item('fhold-assistant').value }
+      : { mode, config: installed === 'ready' ? undefined : draft(mode), verification };
   if (mode === 'managed' && item('allow-phone').checked) choice.phoneOrigin = item('phone-origin').value;
-  void run(() => window.gatewaySetup.save(choice), mode === 'connect' ? 'Connecting…' : 'Preparing the gateway…');
+  void run(() => window.gatewaySetup.save(choice), mode === 'connect' || mode === 'fhold' ? 'Connecting…' : 'Preparing the gateway…');
 }
 
 form.addEventListener('submit', event => {
@@ -560,7 +598,7 @@ form.addEventListener('submit', event => {
       item('remote-password').value = '';
       afterConnection();
     }, 'Connecting to OpenCode…');
-  } else if (step === 'connection' && mode !== 'connect') {
+  } else if (step === 'connection' && mode !== 'connect' && mode !== 'fhold') {
     afterConnection();
   } else if (step === 'voice' && mode === 'managed') {
     void run(async () => {

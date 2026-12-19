@@ -52,6 +52,7 @@ button.secondary:hover:not(:disabled) { background: #24362a; }
 .help { border: 0; background: transparent; color: var(--accent); padding: 0 2px; text-decoration: underline; font-weight: inherit; }
 #requirements, #test-result { padding: 11px 12px; border: 1px solid var(--border); border-radius: 9px; }
 #requirement-status { margin: 0 0 8px; }
+#fhold-unavailable { color: var(--muted); margin: 0 0 8px; padding-inline-start: 19px; overflow-wrap: anywhere; }
 #test-details { padding-inline-start: 19px; margin: 0; overflow-wrap: anywhere; }
 #preview { display: block; margin-top: 8px; max-width: 100%; }
 .choice { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
