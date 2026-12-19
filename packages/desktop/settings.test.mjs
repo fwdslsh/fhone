@@ -125,7 +125,7 @@ test('connects a newly entered key through the bundled OpenCode SDK', async () =
     if (path === '/api/provider') return Response.json({ data: models.map(model => ({ id: model.providerID, integrationID: model.providerID })) });
     return Response.json({ data: path === '/api/model/default' ? models[0] : models });
   } }) };
-  assert.deepEqual(await checkManagedModel(runtime, undefined, undefined), {});
+  assert.deepEqual(await checkManagedModel(runtime, undefined, undefined), { model: { providerID: 'opencode', id: 'console-model' } });
   assert.deepEqual(await checkManagedModel(runtime, ' test-console-key ', 'opencode'), { model: { providerID: 'opencode', id: 'console-model' } });
   assert.deepEqual(await checkManagedModel(runtime, 'test-console-key', 'opencode'), { model: { providerID: 'opencode', id: 'console-model' } });
   assert.deepEqual(await checkManagedModel(runtime, 'test-openai-key', 'openai'), { model: { providerID: 'openai', id: 'openai-model' } });
@@ -133,6 +133,16 @@ test('connects a newly entered key through the bundled OpenCode SDK', async () =
     ['/api/integration/opencode/connect/key', { key: 'test-console-key' }],
     ['/api/integration/openai/connect/key', { key: 'test-openai-key' }]
   ]);
+});
+
+test('waits for OpenCode to publish a usable default model', async () => {
+  let reads = 0;
+  const model = { providerID: 'opencode', id: 'test-default' };
+  const runtime = { client: { model: {
+    default: async () => ({ data: ++reads === 1 ? null : { ...model, enabled: true } })
+  } } };
+  assert.deepEqual(await checkManagedModel(runtime, undefined, undefined), { model });
+  assert.equal(reads, 2);
 });
 
 test('reuses the Go credential and waits for the native catalog to publish its selectable model alias', async () => {

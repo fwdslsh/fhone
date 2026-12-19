@@ -20,6 +20,8 @@ const localModels = process.env.FHONE_TEST_SPEECH_MODELS;
 const moonshine = 'sherpa-onnx-moonshine-tiny-en-quantized-2026-02-27';
 const reply = 'The dedicated assistant is working.';
 const speech: string[] = [];
+let rejectChat = false;
+let setupPrompts = 0;
 const provider = Bun.serve({
   hostname: '127.0.0.1', port: 0,
   async fetch(request) {
@@ -35,14 +37,17 @@ const provider = Bun.serve({
     if (path !== '/chat/completions') return new Response(null, { status: 404 });
     const input = await request.json() as { stream?: boolean; messages: { role: string; content: unknown }[] };
     const preview = input.messages.some(message => JSON.stringify(message.content).includes('This is a microphone test'));
-    if (preview && !input.stream) {
+    const setupCheck = input.messages.some(message => JSON.stringify(message.content).includes('This is a setup check'));
+    if (setupCheck) setupPrompts++;
+    if (rejectChat) return Response.json({ error: { message: 'Invalid API key', type: 'invalid_request_error' } }, { status: 401 });
+    if ((preview || setupCheck) && !input.stream) {
       return Response.json({
         id: 'managed-preview', object: 'chat.completion', created: 1, model: 'test-model',
         choices: [{ index: 0, message: { role: 'assistant', content: 'I can hear you clearly.' }, finish_reason: 'stop' }],
         usage: { prompt_tokens: 20, completion_tokens: 6, total_tokens: 26 }
       });
     }
-    const text = preview ? 'I can hear you clearly.' : input.messages.some(message => message.role === 'user' && JSON.stringify(message.content).includes('Check the dedicated assistant'))
+    const text = preview || setupCheck ? 'I can hear you clearly.' : input.messages.some(message => message.role === 'user' && JSON.stringify(message.content).includes('Check the dedicated assistant'))
       ? `<reply>${reply}</reply>` : 'Dedicated conversation';
     const chunk = (delta: object, reason: string | null) => `data: ${JSON.stringify({
       id: 'managed-test', object: 'chat.completion.chunk', created: 1, model: 'test-model',
@@ -126,11 +131,26 @@ try {
       await symlink(join(localModels, name), join(directory, name));
     }
   }
+  const config = join(managed, 'config', 'opencode');
+  const configFile = join(config, 'opencode.json');
+  await mkdir(config, { recursive: true });
+  await writeFile(configFile, JSON.stringify({ policies: [{ action: 'integration.use', resource: 'opencode', effect: 'deny' }] }));
+  const noModel = await launch();
+  const startLocal = (page: typeof noModel) => page.getByRole('button', { name: 'OpenCode included with fhone' });
+  await startLocal(noModel).click();
+  await expect(noModel.getByLabel('Chat model source')).toHaveValue('default', { timeout: 30_000 });
+  await noModel.getByRole('button', { name: 'Continue', exact: true }).click();
+  await expect(noModel.getByRole('alert')).toHaveText(/OpenCode has no default chat model/);
+  await expect(noModel.getByLabel('Chat model source')).toBeVisible();
+  await expect(noModel.getByRole('button', { name: 'Try speaking' })).toBeHidden();
+  const withoutModel = await service();
+  await application!.close();
+  application = undefined;
+  await expectStopped(withoutModel.url);
+
   const phoneOrigin = await startProxy();
   proxyTarget = provider.url.origin;
-  const config = join(managed, 'config', 'opencode');
-  await mkdir(config, { recursive: true });
-  await writeFile(join(config, 'opencode.json'), JSON.stringify({
+  await writeFile(configFile, JSON.stringify({
     model: 'openai/test-model', providers: { openai: {
       package: '@opencode/ai/providers/openai-compatible', settings: { baseURL: provider.url.origin },
       models: { 'test-model': {} }
@@ -143,9 +163,9 @@ try {
   await writeFile(externalAuth, externalContents, { mode: 0o600 });
   const setup = await launch();
   const nextStep = setup.getByRole('button', { name: 'Continue', exact: true });
-  const startLocal = setup.getByRole('button', { name: 'OpenCode included with fhone' });
+  const startSetup = startLocal(setup);
   const keyChoice = setup.getByLabel('Chat model source');
-  await startLocal.click();
+  await startSetup.click();
   await expect(keyChoice).toHaveValue('default', { timeout: 30_000 });
   await expect(setup.getByLabel('OpenCode Console API key')).toBeHidden();
   await setup.getByRole('radio', { name: 'OpenCode Console speech' }).check();
@@ -153,8 +173,8 @@ try {
   await keyChoice.selectOption('opencode');
   await setup.getByLabel('OpenCode Console API key').fill('manual-console-key');
   await setup.getByRole('button', { name: 'Back', exact: true }).click();
-  await expect(startLocal).toBeVisible();
-  await startLocal.click();
+  await expect(startSetup).toBeVisible();
+  await startSetup.click();
   await expect(setup.getByLabel('OpenCode Console API key')).toBeVisible();
   await expect(setup.getByLabel('OpenCode Console API key')).toHaveValue('manual-console-key');
   await expect(setup.getByLabel('Speech service base URL')).toBeHidden();
@@ -179,7 +199,17 @@ try {
   await setup.getByLabel('Default voice ID').fill('test-voice');
   await nextStep.click();
   await expect(setup.getByLabel('Allow phone access')).toBeHidden();
-  await setup.getByRole('button', { name: 'Test and preview' }).click();
+  const preview = setup.getByRole('button', { name: 'Test and preview' });
+  rejectChat = true;
+  await preview.click();
+  await expect(setup.getByText(/chat provider rejected the key/i)).toBeVisible();
+  expect(setupPrompts).toBe(1);
+  await expect(setup.getByRole('button', { name: 'Finish', exact: true })).toBeHidden();
+  await expect(setup.getByText('OpenCode connection verified.')).toBeHidden();
+  rejectChat = false;
+  await preview.click();
+  await expect(preview).toBeEnabled();
+  expect(setupPrompts).toBe(2);
   await expect(setup.getByText('Transcription verified.')).toBeVisible();
   await expect(setup.locator('audio')).toHaveAttribute('src', /^blob:/);
   const call = async (method: string, input?: object) => {

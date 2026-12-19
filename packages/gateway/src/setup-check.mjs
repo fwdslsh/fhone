@@ -89,6 +89,32 @@ function openCodeHeaders(config) {
   return config.token ? { Authorization: `Bearer ${config.token}` } : {};
 }
 
+async function chatReply(opencode, model, prompt, signal) {
+  const response = await fetch(`${opencode.url.replace(/\/+$/, '')}/api/experimental/generate/text`, {
+    method: 'POST', headers: { ...openCodeHeaders(opencode), 'Content-Type': 'application/json' }, redirect: 'error',
+    signal: deadline(25_000, signal), body: JSON.stringify({ model, prompt })
+  });
+  if (!response.ok) {
+    const upstream = response.status === 502
+      ? await readBytes(response, 16_384).then(bytes => JSON.parse(bytes.toString('utf8'))).catch(() => undefined)
+      : await response.body?.cancel();
+    if (typeof upstream?.message === 'string' && /^Free usage limit reached\b/i.test(upstream.message)) {
+      return { openCodeIssue: 'OpenCode’s free usage limit was reached. Go back to choose a saved key or enter an API key.' };
+    }
+    const status = upstream?.status ?? response.status;
+    if (status === 401 || status === 403) {
+      return { openCodeIssue: 'The chat provider rejected the key. Go back to check your key or choose another chat model source.' };
+    }
+    if (status === 429) {
+      return { openCodeIssue: 'The chat provider reached a usage limit. Retry later or choose another chat model source.' };
+    }
+    return { openCodeIssue: `OpenCode’s chat model did not answer (HTTP ${response.status}). Retry or check your chat model source.` };
+  }
+  const data = await readJson(response);
+  const reply = typeof data?.data?.text === 'string' && data.data.text.trim().split(/\s+/).slice(0, 20).join(' ').slice(0, 180);
+  return reply ? { reply } : { openCodeIssue: 'OpenCode did not return a reply. Check your chat model source and try again.' };
+}
+
 async function renderSpeech(tts, voice, text, signal) {
   const response = await speechRequest(tts, text, voice, deadline(25_000, signal));
   const type = response.headers.get('Content-Type') ?? '';
@@ -145,13 +171,10 @@ async function spokenExchange({ stt, tts, voice, utterance, opencode, model }, s
   }
   let reply;
   try {
-    const data = await readJson(await fetch(`${opencode.url.replace(/\/+$/, '')}/api/experimental/generate/text`, {
-      method: 'POST', headers: { ...openCodeHeaders(opencode), 'Content-Type': 'application/json' }, redirect: 'error',
-      signal: deadline(25_000, signal), body: JSON.stringify({ model,
-        prompt: `This is a microphone test. Reply naturally in one brief spoken sentence, at most 15 words. The person said: ${JSON.stringify(transcript)}` })
-    }));
-    reply = data?.data?.text?.trim().split(/\s+/).slice(0, 20).join(' ').slice(0, 180);
-    if (!reply) return { transcript, openCodeIssue: 'OpenCode did not return a reply. Check its default model and try again.' };
+    const result = await chatReply(opencode, model,
+      `This is a microphone test. Reply naturally in one brief spoken sentence, at most 15 words. The person said: ${JSON.stringify(transcript)}`, signal);
+    if (result.openCodeIssue) return { transcript, openCodeIssue: result.openCodeIssue };
+    reply = result.reply;
   } catch (error) {
     return { transcript, openCodeIssue: failure('OpenCode', error) };
   }
@@ -166,7 +189,10 @@ async function spokenExchange({ stt, tts, voice, utterance, opencode, model }, s
 export async function setupPreview(input, signal) {
   if (input.utterance !== undefined) return spokenExchange(input, signal);
   const [openCodeIssue, speech] = await Promise.all([
-    input.opencode ? checkOpenCode(input.opencode, signal) : undefined,
+    input.opencode && input.model
+      ? chatReply(input.opencode, input.model, 'This is a setup check. Reply with a greeting in five words or fewer.', signal)
+        .then(result => result.openCodeIssue, error => failure('OpenCode', error))
+      : input.opencode && checkOpenCode(input.opencode, signal),
     checkSpeech(input, signal)
   ]);
   return openCodeIssue ? { ...speech, openCodeIssue } : speech;

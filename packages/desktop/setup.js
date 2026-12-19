@@ -440,7 +440,13 @@ item('widget').addEventListener('click', () => {
 });
 async function preview(utterance) {
   const result = await window.gatewaySetup.check({ mode, action: 'preview', input: { ...draft(mode), utterance } });
-  if (result.issue) return result.issue;
+  if (result.issue) {
+    if (result.modelIssue) {
+      go('voice');
+      item('saved-key').focus();
+    }
+    return result.issue;
+  }
   showTest(result);
 }
 
@@ -530,6 +536,15 @@ form.addEventListener('submit', event => {
     }, 'Connecting to OpenCode…');
   } else if (step === 'connection' && mode !== 'connect') {
     afterConnection();
+  } else if (step === 'voice' && mode === 'managed') {
+    void run(async () => {
+      const { issue } = await window.gatewaySetup.check({ mode, action: 'model', input: draft(mode) });
+      if (issue) {
+        item('saved-key').focus();
+        return issue;
+      }
+      go('finish');
+    }, 'Checking which chat model OpenCode can use…');
   } else if (step === 'voice') {
     go('finish');
   } else {

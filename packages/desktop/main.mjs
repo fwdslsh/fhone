@@ -450,6 +450,18 @@ async function start() {
       setupBusy = false;
     }
   });
+  async function managedModel(input) {
+    const imported = input?.credentialId ? await setupKeys?.read(input.credentialId) : undefined;
+    if (input?.credentialId && !imported) return { issue: 'Choose a saved key or enter an API key.' };
+    const provider = imported?.provider ?? input?.modelProvider;
+    if (provider && !['opencode', 'opencode-go', 'openai'].includes(provider)) return { issue: 'Choose a supported model provider.' };
+    if (!input?.localSpeech && !input?.customSpeech && provider !== 'opencode') {
+      return { issue: 'Choose an OpenCode Console key for Console speech, or use another speech service.' };
+    }
+    const key = imported?.key ?? input?.modelKey;
+    const checked = await dedicated.checkModel(key, provider);
+    return checked.issue ? checked : { model: checked.model, key };
+  }
   ipcMain.handle('gateway:check', async (event, { mode, action, input }) => {
     ensureSetupSender(event);
     if (setupBusy) return { issue: 'Setup is already running.' };
@@ -458,6 +470,9 @@ async function start() {
     try {
       const managed = mode === 'managed' && !setupInstance;
       const connection = managed ? await startDedicated() : mode === setupConnection?.mode ? setupConnection?.connection : undefined;
+      if (managed && action === 'model') {
+        return { issue: (await managedModel(input)).issue };
+      }
       if (action === 'preview' && (connection || (mode === 'opencode' && allowsLocalSpeech(mode) && (input?.localSpeech || input?.utterance)))) {
         setupPreviewResult = undefined;
         const offline = input?.localSpeech === true;
@@ -466,20 +481,13 @@ async function start() {
         let model;
         let consoleKey;
         if (managed) {
-          const imported = input?.credentialId ? await setupKeys?.read(input.credentialId) : undefined;
-          if (input?.credentialId && !imported) return { issue: 'Choose a saved key or enter an API key.' };
-          const customSpeech = input?.customSpeech === true;
-          const provider = imported?.provider ?? input?.modelProvider;
-          if (!imported && provider && !['opencode', 'opencode-go', 'openai'].includes(provider)) {
-            return { issue: 'Choose a supported model provider.' };
-          }
-          if (!offline && !customSpeech && provider !== 'opencode') return { issue: 'Choose an OpenCode Console key for Console speech, or use another speech service.' };
-          const modelKey = imported?.key ?? input?.modelKey;
-          if (!offline) speech = managedSpeech({ customSpeech, modelKey });
-          const checked = await dedicated.checkModel(modelKey, provider);
-          if (checked.issue) return { issue: checked.issue };
+          const checked = await managedModel(input);
+          if (checked.issue) return { issue: checked.issue, modelIssue: true };
           model = checked.model;
-          if (imported && !offline && !customSpeech) consoleKey = modelKey;
+          if (!offline && !input?.customSpeech) {
+            consoleKey = checked.key;
+            speech = managedSpeech({ modelKey: consoleKey });
+          }
         }
         speech ??= offline ? await localSpeech.prepare(downloadProgress(window)) : speechConnection(input);
         let result;

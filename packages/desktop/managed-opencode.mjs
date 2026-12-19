@@ -40,15 +40,16 @@ export async function checkManagedModel(running, input, provider) {
     }
   }
   try {
-    if (!provider) {
-      const { data } = await running.client.model.default(undefined, options);
-      return data ? {} : { issue: 'OpenCode has no default chat model. Go back and connect a model provider first.' };
-    }
-    // Connecting a credential publishes a catalog update asynchronously.
+    // Both startup and credential changes can publish the model catalog after the service is ready.
     for (const wait of [0, 500, 1000, 1500]) {
       if (wait) await delay(wait, undefined, options);
-      const [{ data: current }, { data: providers }, { data: models }] = await Promise.all([
-        running.client.model.default(undefined, options), running.client.provider.list(undefined, options),
+      const { data: current } = await running.client.model.default(undefined, options);
+      if (!provider) {
+        if (current?.enabled) return { model: { providerID: current.providerID, id: current.id } };
+        continue;
+      }
+      const [{ data: providers }, { data: models }] = await Promise.all([
+        running.client.provider.list(undefined, options),
         running.client.model.list({ types: ['chat'] }, options)
       ]);
       const matches = (model) => model?.enabled && providers.some(entry =>
@@ -56,7 +57,9 @@ export async function checkManagedModel(running, input, provider) {
       const model = matches(current) ? current : models.find(entry => entry.status === 'active' && matches(entry)) ?? models.find(matches);
       if (model) return { model: { providerID: model.providerID, id: model.id } };
     }
-    return { issue: 'OpenCode found no chat models for this account. Check its model access, or go back and choose Use OpenCode’s default model.' };
+    return { issue: provider
+      ? 'OpenCode found no chat models for this account. Check its model access or choose a different chat model source.'
+      : 'OpenCode has no default chat model. Choose a saved key or enter a key under Chat model source.' };
   } catch {
     return { issue: 'Dedicated OpenCode could not load its chat model. Try again.' };
   }
