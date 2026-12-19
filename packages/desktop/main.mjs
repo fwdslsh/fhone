@@ -462,22 +462,26 @@ async function start() {
         setupPreviewResult = undefined;
         const offline = input?.localSpeech === true;
         if (offline && !allowsLocalSpeech(mode)) return { issue: 'Local speech needs an OpenCode server on this computer.' };
-        let speech = offline ? await localSpeech.prepare(downloadProgress(window)) : undefined;
+        let speech;
         let model;
         let consoleKey;
         if (managed) {
           const imported = input?.credentialId ? await setupKeys?.read(input.credentialId) : undefined;
           if (input?.credentialId && !imported) return { issue: 'Choose a saved key or enter an API key.' };
           const customSpeech = input?.customSpeech === true;
-          if (!offline && !customSpeech && imported && imported.provider !== 'opencode') return { issue: 'Add your speech services to use this key.' };
+          const provider = imported?.provider ?? input?.modelProvider;
+          if (!imported && provider && !['opencode', 'opencode-go', 'openai'].includes(provider)) {
+            return { issue: 'Choose a supported model provider.' };
+          }
+          if (!offline && !customSpeech && provider !== 'opencode') return { issue: 'Choose an OpenCode Console key for Console speech, or use another speech service.' };
           const modelKey = imported?.key ?? input?.modelKey;
-          speech ??= managedSpeech({ customSpeech, modelKey });
-          const checked = await dedicated.checkModel(modelKey, !offline && customSpeech, imported?.provider);
+          if (!offline) speech = managedSpeech({ customSpeech, modelKey });
+          const checked = await dedicated.checkModel(modelKey, provider);
           if (checked.issue) return { issue: checked.issue };
           model = checked.model;
           if (imported && !offline && !customSpeech) consoleKey = modelKey;
         }
-        speech ??= speechConnection(input);
+        speech ??= offline ? await localSpeech.prepare(downloadProgress(window)) : speechConnection(input);
         let result;
         if (connection) {
           result = await connection.check({ action, connection: speech, model, utterance: input?.utterance });

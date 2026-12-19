@@ -62,7 +62,7 @@ export async function setupCatalog({ target, endpoint }) {
     });
     const choices = [...new Set(values)].slice(0, 150);
     const recommended = choices.length === 1 && confirmed.has(choices[0]) ? choices[0] : undefined;
-    return { choices, recommended };
+    return recommended ? { choices, recommended } : { choices };
   } catch (error) {
     if ([404, 405, 501].includes(error?.status)) return { choices: [] };
     return { choices: [], issue: failure(target === 'stt' ? 'Transcription catalog' : 'Speech catalog', error) };
@@ -157,7 +157,7 @@ async function spokenExchange({ stt, tts, voice, utterance, opencode, model }, s
   }
   try {
     const { audio, speechIssue } = await renderSpeech(tts, voice, reply, signal);
-    return { audio, speechIssue, transcript, reply };
+    return audio ? { audio, transcript, reply } : { speechIssue: speechIssue ?? 'Speech returned no playable audio.', transcript, reply };
   } catch (error) {
     return { transcript, reply, speechIssue: failure('Speech', error) };
   }

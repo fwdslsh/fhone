@@ -37,7 +37,12 @@ export async function openCodeSetup(instanceId, remote, signal) {
     if (response.status === 401 || response.status === 403) throw new Error('OpenCode rejected the connection. Check the address and password.');
     if (!response.ok) {
       await response.body?.cancel();
-      throw new Error('OpenCode could not complete the fhone setup request. Check that the updated plugin is installed.');
+      if (response.status === 404) throw new Error('This OpenCode instance does not have the fhone setup plugin. Update the plugin and try again.');
+      if (response.status === 400 || response.status === 413) {
+        if (input?.utterance) throw new Error('OpenCode could not accept the recording. Try a shorter phrase or use Test and preview.');
+        throw new Error('OpenCode rejected these setup settings. Go back and check them, or update the fhone plugin if this is an existing server.');
+      }
+      throw new Error(`OpenCode returned HTTP ${response.status} during setup. Try again. If the problem continues, reopen fhone.`);
     }
     const data = await response.json();
     if (!data?.output) throw new Error('OpenCode returned an invalid fhone setup response.');

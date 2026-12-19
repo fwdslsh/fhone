@@ -83,7 +83,7 @@ export class OpenCodeAgent implements AgentAdapter {
   async listModels(directory?: string) {
     await this.ready();
     const { data } = await this.client.model.list({ location: { directory }, types: ['chat'] }, timeout());
-    return data.map((item) => ({ providerID: item.providerID, id: item.modelID, name: item.name }));
+    return data.map((item) => ({ providerID: item.providerID, id: item.id ?? item.modelID, name: item.name }));
   }
 
   async listSessions(cursor?: string) {

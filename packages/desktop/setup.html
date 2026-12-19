@@ -84,10 +84,10 @@
         <section id="voice-step" hidden>
           <fieldset id="managed" disabled hidden>
             <legend>Model access</legend>
-            <div class="fields" id="saved-keys" hidden>
-              <label for="saved-key">API key</label>
+            <div class="fields">
+              <label for="saved-key">Chat model source</label>
               <select id="saved-key" aria-describedby="saved-key-help"></select>
-              <p id="saved-key-help">Testing with a saved key copies it to fhone’s dedicated OpenCode.</p>
+              <p id="saved-key-help" hidden>Testing copies this key to fhone’s dedicated OpenCode.</p>
             </div>
             <div class="fields" id="manual-key">
               <label for="model-key" id="model-key-label">OpenCode Console API key</label>
@@ -96,7 +96,6 @@
                 <p>Usage is billed to your OpenCode Console workspace.</p>
                 <button id="console" class="help" type="button">Create a key in OpenCode Console</button>
               </div>
-              <p id="custom-help" hidden>Leave the key blank to use the chat model already available to the desktop app.</p>
             </div>
           </fieldset>
           <fieldset id="speech-choice" disabled hidden>

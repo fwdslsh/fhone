@@ -36,7 +36,7 @@ See the [setup workflow diagram](setup-workflow.md) for the steps and options on
 
 Local speech uses English models downloaded once when you run the test, about 128 MB. The desktop processes the microphone audio and playback, and OpenCode receives the transcript. The model OpenCode uses for chat can require its own credentials or internet access. Keep the desktop app running while other paired devices use its local speech. Docker and remote OpenCode use speech services reachable from their own host.
 
-Dedicated setup can detect saved provider API keys from OpenCode 1 or a running local OpenCode 2 service. If it finds one Console key, it selects it. Testing copies the selected key into fhone’s dedicated OpenCode. A Console key covers chat and Console speech. To use a browser sign-in you already completed, connect to the existing OpenCode 2 instance. [OpenCode provider accounts](https://opencode.ai/docs/cli/providers/#accounts)
+Dedicated setup starts with OpenCode’s default chat model. You can choose a saved key from OpenCode 1 or a running local OpenCode 2 service, or enter a provider key. Testing copies the selected key into fhone’s dedicated OpenCode. Choosing Console speech selects a single saved Console key if available. To use a browser sign-in you already completed, connect to the existing OpenCode 2 instance. [OpenCode provider accounts](https://opencode.ai/docs/cli/providers/#accounts)
 
 When you bring your own speech service, enter its address and key once. Turn on **Use a separate playback service** if a different service reads replies aloud. Addresses can include a prefix such as `/v1`. **Find models** and **Find voices** load provider suggestions and fill a blank field when the service returns a single confirmed match.
 

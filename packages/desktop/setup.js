@@ -30,15 +30,24 @@ let localAvailable = false;
 let detectedRoute = false;
 let recording;
 const speechChoices = new Map();
+const manualKeys = new Map();
+const manualProviders = new Map([
+  ['opencode', 'OpenCode Console'], ['opencode-go', 'OpenCode Go'], ['openai', 'OpenAI']
+]);
 
 function selectedKey() {
   return savedKeys.find(key => key.id === item('saved-key').value);
 }
 
+function allowsConsoleSpeech() {
+  const source = item('saved-key').value;
+  return mode === 'managed' && (source === 'default' || source === 'opencode' || selectedKey()?.console === true);
+}
+
 function speechMode() {
   const options = ['custom'];
   if (localAvailable) options.unshift('local');
-  if (mode === 'managed' && selectedKey()?.console !== false) options.splice(localAvailable ? 1 : 0, 0, 'console');
+  if (allowsConsoleSpeech()) options.splice(localAvailable ? 1 : 0, 0, 'console');
   const preference = speechChoices.get(mode);
   return options.includes(preference) ? preference : options[0];
 }
@@ -76,11 +85,13 @@ function updateFields() {
   const finish = step === 'finish';
   const hosted = installed === 'ready';
   const saved = selectedKey();
+  const provider = item('saved-key').value;
+  const manual = manualProviders.get(provider);
   const speech = speechMode();
   const custom = speech === 'custom';
   const showSpeech = voice && custom;
   const separatePlayback = item('separate-playback').checked;
-  const phone = finish && mode === 'managed';
+  const phone = finish && mode === 'managed' && (hosted || tested);
   const auth = item('auth').value;
 
   const pages = steps();
@@ -125,15 +136,14 @@ function updateFields() {
 
   active('voice-step', voice);
   active('managed', voice && mode === 'managed', !voice || mode !== 'managed' || busy);
-  active('saved-keys', savedKeys.length > 0);
-  active('manual-key', !saved);
-  active('console-help', !custom);
-  active('custom-help', speech !== 'console');
-  item('model-key-label').textContent = custom ? 'OpenAI API key (optional)' : 'OpenCode Console API key';
-  item('model-key').disabled = Boolean(saved);
-  item('model-key').required = speech === 'console' && !saved;
+  active('saved-key-help', Boolean(saved));
+  active('manual-key', Boolean(manual));
+  active('console-help', provider === 'opencode');
+  item('model-key-label').textContent = manual ? `${manual} API key` : 'API key';
+  item('model-key').disabled = !manual;
+  item('model-key').required = Boolean(manual);
   active('speech-choice', voice && localAvailable, !voice || !localAvailable || busy);
-  active('console-speech-option', mode === 'managed' && saved?.console !== false);
+  active('console-speech-option', allowsConsoleSpeech());
   for (const choice of document.querySelectorAll('input[name="speech"]')) choice.checked = choice.value === speech;
   active('speech', showSpeech);
   for (const section of item('speech').querySelectorAll('fieldset')) section.disabled = !showSpeech || busy;
@@ -149,7 +159,7 @@ function updateFields() {
   active('install-plugin-note', finish && mode === 'opencode' && !installed && localAvailable);
   active('phone-access', phone, !phone || busy);
   active('phone-settings', phone && item('allow-phone').checked);
-  active('widget-options', kde && !handoff && (finish || (connection && mode === 'connect')));
+  active('widget-options', kde && !handoff && ((finish && (hosted || tested)) || (connection && mode === 'connect')));
   item('widget').disabled = busy || Boolean(recording);
   item('back').hidden = number === 1;
   item('back').disabled = busy || Boolean(recording);
@@ -222,15 +232,22 @@ function showRequirements(result) {
   installed = result.installed;
   needsAddress = result.remote === true;
   localAvailable = result.localSpeech === true;
-  savedKeys = result.savedKeys ?? [];
-  item('saved-key').replaceChildren(new Option('Enter an API key', ''), ...savedKeys.map(key =>
-    new Option(`Use saved ${key.provider} key (${key.source})`, key.id)));
-  const consoleKeys = savedKeys.filter(key => key.console);
-  const initial = rememberedKey === undefined && !item('model-key').value && consoleKeys.length === 1 ? consoleKeys[0] : undefined;
-  const selected = savedKeys.find(key => key.provider === rememberedKey?.provider && key.source === rememberedKey?.source);
-  item('saved-key').value = (selected ?? initial)?.id ?? '';
+  if (mode === 'managed') {
+    savedKeys = result.savedKeys ?? [];
+    item('saved-key').replaceChildren(new Option('Use OpenCode’s default model', 'default'), ...savedKeys.map(key =>
+      new Option(`Use saved ${key.provider} key (${key.source})`, key.id)), ...Array.from(manualProviders, ([id, name]) =>
+      new Option(`Enter an ${name} key`, id)));
+    const selected = savedKeys.find(key => key.provider === rememberedKey?.provider && key.source === rememberedKey?.source);
+    chooseModelSource(selected?.id ?? (manualProviders.has(rememberedKey) ? rememberedKey : 'default'));
+  }
   item('proxy-target').value = result.proxyTarget ?? '';
   message('requirement-status', result.message);
+}
+
+function chooseModelSource(source) {
+  item('saved-key').value = source;
+  rememberedKey = selectedKey() ?? source;
+  item('model-key').value = manualKeys.get(source) ?? '';
 }
 
 async function run(action, start, success = '') {
@@ -268,7 +285,9 @@ function draft(mode) {
   return {
     localSpeech: speechMode() === 'local',
     ...(mode === 'managed' ? {
-      credentialId: selectedKey()?.id, modelKey: selectedKey() ? undefined : item('model-key').value, customSpeech: speechMode() === 'custom'
+      credentialId: selectedKey()?.id,
+      modelProvider: manualProviders.has(item('saved-key').value) ? item('saved-key').value : undefined,
+      modelKey: item('model-key').disabled ? undefined : item('model-key').value, customSpeech: speechMode() === 'custom'
     } : {}),
     opencode: mode === 'docker' ? {
       url: item('opencode-url').value, auth: item('auth').value, username: item('username').value,
@@ -359,8 +378,18 @@ item('retry').addEventListener('click', () => void requirements());
 
 form.addEventListener('input', event => {
   const id = event.target.id;
-  if (id === 'saved-key') rememberedKey = selectedKey() ?? null;
-  if (event.target.name === 'speech') speechChoices.set(mode, event.target.value);
+  if (id === 'model-key') manualKeys.set(item('saved-key').value, event.target.value);
+  if (id === 'saved-key') {
+    chooseModelSource(event.target.value);
+    if (event.target.value === 'default' && speechChoices.get(mode) === 'console') speechChoices.set(mode, 'local');
+  }
+  if (event.target.name === 'speech') {
+    speechChoices.set(mode, event.target.value);
+    if (event.target.value === 'console' && item('saved-key').value === 'default') {
+      const consoleKeys = savedKeys.filter(key => key.console);
+      chooseModelSource(consoleKeys.length === 1 ? consoleKeys[0].id : 'opencode');
+    }
+  }
   if (step === 'voice' || id === 'opencode-url' || id === 'username' || id === 'password' || id === 'opencode-token' || id === 'auth') {
     const transcriptionChanged = ['stt-url', 'stt-token'].includes(id);
     const playbackChanged = ['separate-playback', 'tts-url', 'tts-token'].includes(id) ||

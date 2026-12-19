@@ -110,39 +110,51 @@ test('only uses the Console key at the built-in speech service', () => {
 
 test('connects a newly entered key through the bundled OpenCode SDK', async () => {
   const calls = [];
+  const models = [
+    { providerID: 'opencode', id: 'console-model', enabled: true, status: 'active' },
+    { providerID: 'openai', id: 'openai-model', enabled: true, status: 'active' }
+  ];
   const runtime = { client: OpenCode.make({ baseUrl: 'http://127.0.0.1:4096', fetch: async (url, init) => {
     const request = new Request(url, init);
     const path = new URL(request.url).pathname;
-    calls.push([request.method, path, request.body ? await request.json() : null]);
-    return request.method === 'POST' ? new Response(null, { status: 204 }) : Response.json({ data: { modelID: 'test-model' } });
+    if (request.method === 'POST') {
+      calls.push([path, await request.json()]);
+      return new Response(null, { status: 204 });
+    }
+    if (path === '/api/credential') return Response.json({ data: [] });
+    if (path === '/api/provider') return Response.json({ data: models.map(model => ({ id: model.providerID, integrationID: model.providerID })) });
+    return Response.json({ data: path === '/api/model/default' ? models[0] : models });
   } }) };
-  assert.deepEqual(await checkManagedModel(runtime, ' test-console-key ', false), {});
-  assert.deepEqual(await checkManagedModel(runtime, 'test-console-key', false), {});
-  assert.deepEqual(await checkManagedModel(runtime, 'test-openai-key', true), {});
+  assert.deepEqual(await checkManagedModel(runtime, undefined, undefined), {});
+  assert.deepEqual(await checkManagedModel(runtime, ' test-console-key ', 'opencode'), { model: { providerID: 'opencode', id: 'console-model' } });
+  assert.deepEqual(await checkManagedModel(runtime, 'test-console-key', 'opencode'), { model: { providerID: 'opencode', id: 'console-model' } });
+  assert.deepEqual(await checkManagedModel(runtime, 'test-openai-key', 'openai'), { model: { providerID: 'openai', id: 'openai-model' } });
   assert.deepEqual(calls, [
-    ['POST', '/api/integration/opencode/connect/key', { key: 'test-console-key' }],
-    ['GET', '/api/model/default', null],
-    ['GET', '/api/model/default', null],
-    ['POST', '/api/integration/openai/connect/key', { key: 'test-openai-key' }],
-    ['GET', '/api/model/default', null]
+    ['/api/integration/opencode/connect/key', { key: 'test-console-key' }],
+    ['/api/integration/openai/connect/key', { key: 'test-openai-key' }]
   ]);
 });
 
-test('uses a chat model bound to the imported integration', async () => {
+test('reuses the Go credential and waits for the native catalog to publish its selectable model alias', async () => {
   const calls = [];
-  const model = { providerID: 'anthropic/account-1', modelID: 'test-model', status: 'active', enabled: true };
+  let catalogReads = 0;
+  const model = { providerID: 'opencode-go', id: 'model-alias', modelID: 'upstream-model', status: 'active', enabled: true };
   const runtime = { client: {
     integration: { connect: { key: async (input) => calls.push(input) } },
-    provider: { list: async () => ({ data: [{ id: model.providerID, integrationID: 'anthropic' }] }) },
+    credential: {
+      list: async () => [{ id: 'existing', integrationID: 'opencode-go', active: false, value: { type: 'key', key: 'saved-key' } }],
+      activate: async (input) => calls.push(input)
+    },
+    provider: { list: async () => ({ data: [{ id: model.providerID, integrationID: 'opencode-go' }] }) },
     model: {
       default: async () => ({ data: { providerID: 'opencode', id: 'free-model', enabled: true } }),
-      list: async () => ({ data: [model] })
+      list: async () => ({ data: ++catalogReads === 1 ? [] : [model] })
     }
   } };
-  assert.deepEqual(await checkManagedModel(runtime, 'saved-key', true, 'anthropic'), {
-    model: { providerID: model.providerID, id: model.modelID }
+  assert.deepEqual(await checkManagedModel(runtime, 'saved-key', 'opencode-go'), {
+    model: { providerID: model.providerID, id: model.id }
   });
-  assert.deepEqual(calls, [{ integrationID: 'anthropic', key: 'saved-key' }]);
+  assert.deepEqual(calls, [{ credentialID: 'existing' }]);
 });
 
 test('lists reusable OpenCode 1 and 2 keys without sending a secret or copying a sign-in', async (t) => {

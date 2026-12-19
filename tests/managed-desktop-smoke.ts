@@ -1,7 +1,7 @@
 import { _electron, chromium, expect, type Browser, type ElectronApplication } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { createHash, X509Certificate } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { request as proxyRequest } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
 import { createRequire } from 'node:module';
@@ -16,6 +16,8 @@ const desktopRequire = createRequire(resolve('packages/desktop/package.json'));
 const key = 'local-fixture-key';
 const playbackKey = 'fixture-playback-key';
 const externalKey = 'saved-fixture-key';
+const localModels = process.env.FHONE_TEST_SPEECH_MODELS;
+const moonshine = 'sherpa-onnx-moonshine-tiny-en-quantized-2026-02-27';
 const reply = 'The dedicated assistant is working.';
 const speech: string[] = [];
 const provider = Bun.serve({
@@ -24,14 +26,23 @@ const provider = Bun.serve({
     const path = new URL(request.url).pathname;
     const expectedKey = path === '/chat/completions' ? externalKey : path.startsWith('/playback/') ? playbackKey : key;
     if (request.headers.get('authorization') !== `Bearer ${expectedKey}`) return new Response(null, { status: 401 });
+    if (path === '/models') return Response.json({ data: [{ id: 'first' }, { id: 'second' }] });
     if (path === '/audio/transcriptions') return Response.json({ text: 'The fixture heard the voice preview.' });
     if (path === '/playback/audio/speech') {
       speech.push((await request.json() as { input: string }).input);
       return new Response(Int16Array.from({ length: 24_000 }, (_, index) => Math.round(900 * Math.sin(index / 11))));
     }
     if (path !== '/chat/completions') return new Response(null, { status: 404 });
-    const input = await request.json() as { messages: { role: string; content: unknown }[] };
-    const text = input.messages.some(message => message.role === 'user' && JSON.stringify(message.content).includes('Check the dedicated assistant'))
+    const input = await request.json() as { stream?: boolean; messages: { role: string; content: unknown }[] };
+    const preview = input.messages.some(message => JSON.stringify(message.content).includes('This is a microphone test'));
+    if (preview && !input.stream) {
+      return Response.json({
+        id: 'managed-preview', object: 'chat.completion', created: 1, model: 'test-model',
+        choices: [{ index: 0, message: { role: 'assistant', content: 'I can hear you clearly.' }, finish_reason: 'stop' }],
+        usage: { prompt_tokens: 20, completion_tokens: 6, total_tokens: 26 }
+      });
+    }
+    const text = preview ? 'I can hear you clearly.' : input.messages.some(message => message.role === 'user' && JSON.stringify(message.content).includes('Check the dedicated assistant'))
       ? `<reply>${reply}</reply>` : 'Dedicated conversation';
     const chunk = (delta: object, reason: string | null) => `data: ${JSON.stringify({
       id: 'managed-test', object: 'chat.completion.chunk', created: 1, model: 'test-model',
@@ -89,9 +100,10 @@ async function startProxy() {
 }
 
 async function launch() {
+  const input = localModels ? [`--use-file-for-fake-audio-capture=${join(localModels, moonshine, 'test_wavs', '0.wav')}`] : [];
   application = await _electron.launch({
     executablePath: process.env.FHONE_TEST_ELECTRON ?? desktopRequire('electron'),
-    args: [resolve('packages/desktop'), '--use-fake-device-for-media-stream', ...httpsArgs],
+    args: [resolve('packages/desktop'), '--use-fake-device-for-media-stream', ...input, ...httpsArgs],
     env: { ...process.env, XDG_CONFIG_HOME: temporary, XDG_DATA_HOME: join(temporary, 'external-data'),
       XDG_STATE_HOME: join(temporary, 'external-state'), PATH: '/usr/bin:/bin' }
   });
@@ -107,6 +119,13 @@ async function expectStopped(origin: string) {
 }
 
 try {
+  if (localModels) {
+    const directory = join(appData, 'speech');
+    await mkdir(directory, { recursive: true });
+    for (const name of [moonshine, 'sherpa-onnx-pocket-tts-int8-2026-01-26']) {
+      await symlink(join(localModels, name), join(directory, name));
+    }
+  }
   const phoneOrigin = await startProxy();
   proxyTarget = provider.url.origin;
   const config = join(managed, 'config', 'opencode');
@@ -125,15 +144,19 @@ try {
   const setup = await launch();
   const nextStep = setup.getByRole('button', { name: 'Continue', exact: true });
   const startLocal = setup.getByRole('button', { name: 'OpenCode included with fhone' });
-  const keyChoice = setup.getByLabel('API key', { exact: true });
+  const keyChoice = setup.getByLabel('Chat model source');
   await startLocal.click();
-  await expect(keyChoice.locator('option:checked')).toHaveText('Use saved OpenCode Console key (OpenCode 1)', { timeout: 30_000 });
+  await expect(keyChoice).toHaveValue('default', { timeout: 30_000 });
   await expect(setup.getByLabel('OpenCode Console API key')).toBeHidden();
-  await keyChoice.selectOption({ label: 'Enter an API key' });
+  await setup.getByRole('radio', { name: 'OpenCode Console speech' }).check();
+  await expect(keyChoice.locator('option:checked')).toHaveText('Use saved OpenCode Console key (OpenCode 1)');
+  await keyChoice.selectOption('opencode');
+  await setup.getByLabel('OpenCode Console API key').fill('manual-console-key');
   await setup.getByRole('button', { name: 'Back', exact: true }).click();
   await expect(startLocal).toBeVisible();
   await startLocal.click();
   await expect(setup.getByLabel('OpenCode Console API key')).toBeVisible();
+  await expect(setup.getByLabel('OpenCode Console API key')).toHaveValue('manual-console-key');
   await expect(setup.getByLabel('Speech service base URL')).toBeHidden();
   const first = await service();
   expect(new URL(first.url).hostname).toBe('127.0.0.1');
@@ -143,7 +166,7 @@ try {
   await setup.getByRole('radio', { name: 'Use my own speech services' }).check();
   await expect(setup.getByLabel('Speech service base URL')).toBeVisible();
   expect(await setup.locator('body').innerHTML()).not.toContain(externalKey);
-  await keyChoice.selectOption({ label: 'Enter an API key' });
+  await keyChoice.selectOption('openai');
   await expect(setup.getByLabel('OpenAI API key')).toBeVisible();
   await keyChoice.selectOption({ label: 'Use saved OpenAI key (OpenCode 1)' });
   await setup.getByLabel('Use a separate playback service').check();
@@ -155,9 +178,50 @@ try {
   await setup.getByLabel('Playback API key').fill(playbackKey);
   await setup.getByLabel('Default voice ID').fill('test-voice');
   await nextStep.click();
+  await expect(setup.getByLabel('Allow phone access')).toBeHidden();
   await setup.getByRole('button', { name: 'Test and preview' }).click();
   await expect(setup.getByText('Transcription verified.')).toBeVisible();
   await expect(setup.locator('audio')).toHaveAttribute('src', /^blob:/);
+  const call = async (method: string, input?: object) => {
+    const response = await fetch(new URL(`/api/rpc/fhone/${method}`, first.url), {
+      method: 'POST', headers: { 'Content-Type': 'application/json',
+        Authorization: `Basic ${Buffer.from(`opencode:${first.password}`).toString('base64')}` },
+      body: JSON.stringify(input ? { input } : {})
+    });
+    const result = await response.json();
+    expect(response.status, JSON.stringify(result).slice(0, 300)).toBe(200);
+    return result.output;
+  };
+  const { instanceId } = await call('status');
+  const stt = { url: provider.url.origin, model: 'test-model', token: key };
+  const utterance = Buffer.alloc(256_000, 16).toString('base64');
+  const spoken = await call('setup', { action: 'preview', instanceId, utterance,
+    model: { providerID: 'openai', id: 'test-model' }, connection: {
+      stt, tts: { url: new URL('/playback', provider.url).href, model: 'test-model', token: playbackKey }, voice: 'test-voice'
+    }
+  });
+  expect(spoken.openCodeIssue).toBeUndefined();
+  expect(spoken).toMatchObject({ reply: 'I can hear you clearly.', transcript: 'The fixture heard the voice preview.' });
+  expect(spoken.audio).toBeTruthy();
+  expect(spoken.verification).toBeTruthy();
+  const catalog = await call('setup', { action: 'catalog', instanceId, target: 'stt', endpoint: stt });
+  expect(catalog).toEqual({ choices: ['first', 'second'] });
+  if (localModels) {
+    const back = setup.getByRole('button', { name: 'Back', exact: true });
+    await back.click();
+    await keyChoice.selectOption('default');
+    await setup.getByRole('radio', { name: 'On this computer' }).check();
+    await nextStep.click();
+    await setup.getByRole('button', { name: 'Try speaking' }).click();
+    await expect(setup.getByText('OpenCode replied “I can hear you clearly.”')).toBeVisible({ timeout: 30_000 });
+    await expect(setup.getByText(/Heard .*your country/)).toBeVisible();
+    await back.click();
+    await keyChoice.selectOption({ label: 'Use saved OpenAI key (OpenCode 1)' });
+    await setup.getByRole('radio', { name: 'Use my own speech services' }).check();
+    await nextStep.click();
+    await setup.getByRole('button', { name: 'Test and preview' }).click();
+    await expect(setup.getByText('Transcription verified.')).toBeVisible();
+  }
   await expect(setup.getByLabel('Allow phone access')).not.toBeChecked();
   await setup.getByLabel('Allow phone access').check();
   const target = await setup.getByLabel('Local proxy target').inputValue();
@@ -175,6 +239,7 @@ try {
   expect(token).toMatch(/^[\w-]{43}$/);
   await voice.getByRole('button', { name: 'Start conversation' }).click();
   await expect(voice.getByText('Mic live', { exact: true })).toBeVisible();
+  if (localModels) await voice.getByRole('button', { name: 'Mute microphone' }).click();
   await voice.getByRole('button', { name: 'Open transcript' }).click();
   await voice.getByLabel('Message', { exact: true }).fill('Check the dedicated assistant');
   await voice.getByRole('button', { name: 'Send message' }).click();

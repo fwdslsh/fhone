@@ -20,38 +20,43 @@ export function managedSpeech(input) {
   return { stt: { url, model: 'gpt-transcribe', token }, tts: { url, model: 'kokoro-82m', token }, voice: 'af_heart' };
 }
 
-export async function checkManagedModel(running, input, customSpeech, importedProvider) {
+export async function checkManagedModel(running, input, provider) {
   const key = typeof input === 'string' ? input.trim() : '';
+  if (provider && !key) return { issue: 'Enter the API key for the selected provider.' };
   if (key.length > 4000) return { issue: 'Enter a valid API key.' };
-  const provider = importedProvider ?? (customSpeech ? 'openai' : 'opencode');
   const options = { signal: AbortSignal.timeout(15_000) };
-  if (key) {
+  if (provider) {
     const digest = createHash('sha256').update(`${provider}:${key}`).digest('hex');
     if (running.key !== digest) {
       try {
-        await running.client.integration.connect.key({ integrationID: provider, key }, options);
+        const existing = (await running.client.credential.list(options)).find(entry =>
+          entry.integrationID === provider && entry.value.type === 'key' && entry.value.key === key);
+        if (!existing) await running.client.integration.connect.key({ integrationID: provider, key }, options);
+        else if (!existing.active) await running.client.credential.activate({ credentialID: existing.id }, options);
         running.key = digest;
       } catch {
-        const account = importedProvider ? 'saved' : customSpeech ? 'OpenAI' : 'OpenCode Console';
-        return { issue: `Dedicated OpenCode could not connect the ${account} account. Check the key and try again.` };
+        return { issue: 'OpenCode could not connect this provider. Check the key or choose a different model source.' };
       }
     }
   }
   try {
-    const { data } = await running.client.model.default(undefined, options);
-    if (importedProvider) {
-      const { data: providers } = await running.client.provider.list(undefined, options);
-      const matches = (model) => model?.enabled && providers.some(entry =>
-        entry.id === model.providerID && entry.integrationID === importedProvider);
-      let model = data;
-      if (!matches(model)) {
-        const { data: models } = await running.client.model.list({ types: ['chat'] }, options);
-        model = models.find(entry => entry.status === 'active' && matches(entry)) ?? models.find(matches);
-      }
-      if (model) return { model: { providerID: model.providerID, id: model.modelID } };
-      return { issue: 'No chat model is available for the saved key. Choose another key and try again.' };
+    if (!provider) {
+      const { data } = await running.client.model.default(undefined, options);
+      return data ? {} : { issue: 'OpenCode has no default chat model. Go back and connect a model provider first.' };
     }
-    return data ? {} : { issue: 'No chat model is available. Connect a model provider and try again.' };
+    // Connecting a credential publishes a catalog update asynchronously.
+    for (const wait of [0, 500, 1000, 1500]) {
+      if (wait) await delay(wait, undefined, options);
+      const [{ data: current }, { data: providers }, { data: models }] = await Promise.all([
+        running.client.model.default(undefined, options), running.client.provider.list(undefined, options),
+        running.client.model.list({ types: ['chat'] }, options)
+      ]);
+      const matches = (model) => model?.enabled && providers.some(entry =>
+        entry.id === model.providerID && (entry.integrationID ?? entry.id) === provider);
+      const model = matches(current) ? current : models.find(entry => entry.status === 'active' && matches(entry)) ?? models.find(matches);
+      if (model) return { model: { providerID: model.providerID, id: model.id } };
+    }
+    return { issue: 'OpenCode found no chat models for this account. Check its model access, or go back and choose Use OpenCode’s default model.' };
   } catch {
     return { issue: 'Dedicated OpenCode could not load its chat model. Try again.' };
   }
@@ -213,10 +218,10 @@ export class ManagedOpenCode {
     if (this.#current) return savedOpenCodeKeys(this.#current.client);
   }
 
-  async checkModel(input, customSpeech, importedProvider) {
+  async checkModel(input, provider) {
     const running = this.#current;
     if (!running) return { issue: 'Start dedicated OpenCode first.' };
-    return checkManagedModel(running, input, customSpeech, importedProvider);
+    return checkManagedModel(running, input, provider);
   }
 
   stop() {
