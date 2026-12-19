@@ -440,7 +440,7 @@ async function start() {
     if (mode === 'fhold' && !setupInstance) {
       try {
         const assistants = await findFholdGateways();
-        const ok = assistants.some(({ state }) => state === 'ready');
+        const ok = assistants.some(({ state, canEnable }) => state === 'ready' || canEnable);
         return { ok, assistants, message: assistants.length ? ''
           : 'No running fHold Assistants were found on this computer.' };
       } catch (error) {
@@ -630,7 +630,18 @@ async function start() {
       } else if (choice?.mode === 'connect') {
         ({ origin, code } = gatewayInvitation(choice.origin, choice.code));
       } else if (choice?.mode === 'fhold') {
-        const paired = await pairFholdGateway(choice.assistant);
+        const paired = await pairFholdGateway(choice.assistant, choice.enable === true ? async (name) => {
+          if (quitting || setup !== window || window.isDestroyed()) return false;
+          const { response } = await dialog.showMessageBox(window, {
+            type: 'question', message: `Enable the fhone gateway on ${name}?`,
+            detail: 'fHold will restart this instance to apply the change. This may interrupt active work.',
+            buttons: ['Cancel', 'Enable and restart'], defaultId: 0, cancelId: 0, noLink: true
+          });
+          if (response !== 1 || quitting || setup !== window || window.isDestroyed()) return false;
+          downloadProgress(window)('Enabling the gateway and restarting the Assistant…');
+          return true;
+        } : undefined);
+        if (!paired) return;
         origin = gatewayOrigin(paired.url);
         enrollmentCode = paired.code;
       } else {

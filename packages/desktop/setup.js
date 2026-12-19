@@ -176,7 +176,8 @@ function updateFields() {
   item('test').classList.toggle('secondary', tested || localAvailable);
   item('submit').hidden = choosing || (finish && !hosted && !tested);
   item('submit').textContent = connection && mode === 'connect' ? 'Connect'
-    : fhold ? 'Open fhone' : connection && needsAddress ? 'Connect to OpenCode'
+    : fhold ? fholdPicker.selectedOptions[0]?.dataset.enable ? 'Enable and connect' : 'Open fhone'
+      : connection && needsAddress ? 'Connect to OpenCode'
       : finish ? hosted ? mode === 'managed' ? 'Save and open fhone' : 'Open fhone' : 'Finish'
         : 'Continue';
   item('submit').disabled = choosing || busy || Boolean(recording) || checking ||
@@ -260,16 +261,21 @@ function showRequirements(result) {
     const picker = item('fhold-assistant');
     const previous = picker.value;
     const assistants = result.assistants ?? [];
-    const available = assistants.filter(({ state }) => state === 'ready');
-    picker.replaceChildren(...available.map(({ id, name }) => new Option(name, id)));
+    const available = assistants.filter(({ state, canEnable }) => state === 'ready' || canEnable);
+    picker.replaceChildren(...available.map(({ id, name, canEnable }) => {
+      const option = new Option(canEnable ? `${name} · voice gateway off` : name, id);
+      if (canEnable) option.dataset.enable = 'true';
+      return option;
+    }));
     picker.value = (available.find(({ id }) => id === previous)
-      ?? available.find(({ origin }) => origin === savedOrigin) ?? available[0])?.id ?? '';
-    item('fhold-unavailable').replaceChildren(...assistants.filter(({ state }) => state !== 'ready').map(({ name, state }) => {
+      ?? available.find(({ origin }) => origin === savedOrigin)
+      ?? available.find(({ state }) => state === 'ready') ?? available[0])?.id ?? '';
+    item('fhold-unavailable').replaceChildren(...assistants.filter(({ state, canEnable }) => state !== 'ready' && !canEnable).map(({ name, state }) => {
       const entry = document.createElement('li');
       entry.textContent = `${name} · ${state === 'disabled' ? 'voice gateway off' : 'voice gateway unavailable'}`;
       return entry;
     }));
-    if (assistants.some(({ state }) => state === 'disabled')) {
+    if (assistants.some(({ state, canEnable }) => state === 'disabled' && !canEnable)) {
       message('requirement-status', 'To connect an Assistant with its gateway off, enable fhone under System → Remote workers in fHold Admin.');
     } else {
       message('requirement-status', result.message || (ready ? '' : 'Check that the fhone gateway is running in fHold Admin.'));
@@ -579,7 +585,7 @@ function afterConnection() {
 function save() {
   const choice = mode === 'connect'
     ? { mode, origin: item('origin').value, code: item('code').value }
-    : mode === 'fhold' ? { mode, assistant: item('fhold-assistant').value }
+    : mode === 'fhold' ? { mode, assistant: item('fhold-assistant').value, enable: item('fhold-assistant').selectedOptions[0]?.dataset.enable === 'true' }
       : { mode, config: installed === 'ready' ? undefined : draft(mode), verification };
   if (mode === 'managed' && item('allow-phone').checked) choice.phoneOrigin = item('phone-origin').value;
   void run(() => window.gatewaySetup.save(choice), mode === 'connect' || mode === 'fhold' ? 'Connecting…' : 'Preparing the gateway…');

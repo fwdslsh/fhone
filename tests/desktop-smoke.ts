@@ -11,6 +11,7 @@ const temporary = await mkdtemp(join(tmpdir(), 'fhone-desktop-test-'));
 const commandPath = join(temporary, 'bin');
 const dockerReady = join(temporary, 'docker-ready');
 const dockerFixtures = join(temporary, 'docker-fixtures');
+const enableCalls = join(dockerFixtures, 'enable-calls');
 await mkdir(commandPath);
 await mkdir(dockerFixtures);
 await writeFile(join(commandPath, 'docker'), `#!/bin/sh
@@ -48,6 +49,14 @@ case "$*" in
   'api GET /api/info') echo '{"version":"2.2.6"}' ;;
   *) exit 1 ;;
 esac
+`, { mode: 0o755 });
+await writeFile(join(commandPath, 'fhold'), `#!/bin/sh
+if test "$1" = --name && test "$2" = "$FHONE_TEST_DOCKER_FIXTURES/enable-home" &&
+  test "$3" = config && test "$4" = fhone; then
+  if test "$#" = 4; then echo '{"port":null}'; exit 0; fi
+  echo called > "$FHONE_TEST_DOCKER_FIXTURES/enable-calls"
+fi
+exit 1
 `, { mode: 0o755 });
 const executablePath = process.env.FHONE_TEST_ELECTRON ?? resolve('packages/desktop/node_modules/electron/dist/electron');
 const appArgs = [resolve('packages/desktop')];
@@ -260,13 +269,15 @@ try {
   const assistantId = 'a'.repeat(64);
   const disabledId = 'b'.repeat(64);
   const unrelatedId = 'c'.repeat(64);
+  const editableId = 'd'.repeat(64);
   const source = 'https://github.com/fwdslsh/fhold';
   const binding = [{ HostIp: '127.0.0.1', HostPort: gateway.server.url.port }];
-  await writeFile(join(dockerFixtures, 'list'), [assistantId, disabledId, unrelatedId].join('\n'));
+  await writeFile(join(dockerFixtures, 'list'), [assistantId, disabledId, unrelatedId, editableId].join('\n'));
   await Promise.all([
     [assistantId, true, source, 'assistant', 'Local Assistant', binding],
     [disabledId, true, source, 'assistant', 'Gateway disabled', null],
-    [unrelatedId, true, 'https://example.com/other', 'assistant', 'Unrelated container', binding]
+    [unrelatedId, true, 'https://example.com/other', 'assistant', 'Unrelated container', binding],
+    [editableId, true, source, 'assistant', 'Managed Assistant', null, join(dockerFixtures, 'enable-home/system/stack')]
   ].map(row => writeFile(join(dockerFixtures, String(row[0])), JSON.stringify(row) + '\n')));
   app = await launch(fholdProfile);
   const fhold = await app.firstWindow();
@@ -275,12 +286,22 @@ try {
   const assistants = fhold.getByRole('combobox', { name: 'fHold Assistant', exact: true });
   await expect(assistants).toHaveValue(assistantId);
   await expect(fhold.getByRole('list', { name: 'Unavailable fHold Assistants' })).toHaveText('Gateway disabled · voice gateway off');
-  await expect(assistants.locator('option')).toHaveCount(1);
+  await expect(assistants.locator('option')).toHaveCount(2);
   await expect(fhold.getByText(/enable fhone under System → Remote workers/)).toBeVisible();
+  await app.evaluate(({ dialog }) => {
+    dialog.showMessageBox = async () => ({ response: 0, checkboxChecked: false });
+  });
+  await assistants.selectOption(editableId);
+  const enable = fhold.getByRole('button', { name: 'Enable and connect', exact: true });
+  await expect(enable).toBeEnabled();
+  await enable.click();
+  await expect(enable).toBeEnabled();
+  expect(await Bun.file(enableCalls).exists()).toBe(false);
   await fhold.getByRole('button', { name: 'Use a pairing link or saved address' }).click();
   await expect(fhold.getByRole('textbox', { name: 'Pairing link or fhone address' })).toBeVisible();
   await fhold.getByRole('button', { name: 'Back', exact: true }).click();
   await fhold.getByRole('button', { name: 'Use an existing fHold Assistant', exact: true }).click();
+  await assistants.selectOption(assistantId);
   const invitation = store.issueCode();
   await writeFile(join(dockerFixtures, 'pair'), JSON.stringify({ ...invitation, url: gateway.server.url.href,
     pairUrl: new URL(`/#pair=${invitation.code}`, gateway.server.url).href }));

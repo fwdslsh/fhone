@@ -12,6 +12,8 @@ flowchart TD
     Existing -->|Pairing link or fhone address| Link["Paste a link or enter an address and optional separate code"]
     Existing -->|Use an existing fHold Assistant| Fhold["Select a running fHold Assistant on this computer"]
     Fhold -->|Gateway enabled| Open
+    Fhold -->|Enable and connect using fHold CLI| Restart["Confirm the Assistant restart"]
+    Restart --> Open
     Fhold -->|Pairing link or saved address| Link
     Existing -->|OpenCode on this computer| Local
     Existing -->|OpenCode on another computer| Remote["Enter the OpenCode address and password"]
@@ -40,7 +42,7 @@ flowchart TD
 | Step | What you can choose or enter |
 | --- | --- |
 | Connect to fhone | Paste a complete pairing link or enter a fhone address and an optional separate pairing code. |
-| Connect to fHold | Select a running local Docker Assistant with an enabled fhone gateway. Fhone pairs the desktop automatically. |
+| Connect to fHold | Select a running local Docker Assistant. With a compatible fHold CLI, you can enable its gateway and confirm the restart. Fhone pairs the desktop automatically. |
 | Connect to OpenCode | Local setup checks for OpenCode 2 and can install the plugin when you finish. For an OpenCode server elsewhere, enter its HTTPS address and password and use a server with the fhone plugin already installed. |
 | Host fhone with Docker | Once Compose is ready, enter an OpenCode server address reachable from Docker. Choose no authentication, username and password, or an API key. |
 | Set up your model and voice | Use a detected OpenCode account or choose a provider key for the bundled OpenCode. With OpenCode on this computer, choose local speech, Console speech where available, or your own service. Use **Play sample** to preview a built-in voice. For custom services, enter the address and key once, or enable **Use a separate playback service**. |
