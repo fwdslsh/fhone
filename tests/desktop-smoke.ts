@@ -109,6 +109,7 @@ try {
   await expect(setup.getByText('OpenCode 2 is installed.', { exact: false })).toBeVisible();
   await nextStep.click();
   const endpoint = new URL('/setup', transcription.url).href;
+  await setup.getByRole('radio', { name: 'Use my own speech services' }).check();
   await setup.getByLabel('Speech service base URL').fill(endpoint);
   await expect(setup.getByLabel('Playback base URL')).toBeHidden();
   await setup.getByRole('button', { name: 'Find transcription models' }).click();

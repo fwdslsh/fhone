@@ -19,21 +19,24 @@ Each release includes a `SHA256SUMS` file. The macOS and Windows builds may prom
 ## Desktop app
 
 1. Download your platform’s desktop app. On macOS, open the DMG and drag fhone to Applications. On Windows, run the installer. On Linux, make the AppImage executable and open it. For a source build, see [desktop clients](clients.md).
-2. Choose the path that fits.
+2. If **Use your OpenCode** appears, select it to use the OpenCode 2 installation and sign-in already on this computer. Otherwise, choose the path that fits.
 
    | Choose | What you need |
    | --- | --- |
-   | **OpenCode included with fhone** | Fhone runs a dedicated OpenCode in a private workspace. Choose a detected API key or enter one. An OpenCode Console key covers chat and voice. [OpenCode Console](https://opencode.ai/console) |
+   | **OpenCode included with fhone** | Fhone runs OpenCode in a private workspace. Use its default chat model when available, or choose or enter a provider key. For speech, choose local models, OpenCode Console, or your own services. |
    | **Connect to an existing setup → Pairing link or fhone address** | Paste the complete pairing link, or enter the fhone address and a separate code if you have one. Select **Connect**, then **Pair device** if prompted. |
    | **Connect to an existing setup → OpenCode on this computer** | OpenCode 2 installed here. If needed, fhone installs the plugin and restarts the OpenCode service when you finish. |
    | **Connect to an existing setup → OpenCode on another computer** | An OpenCode 2 server with the fhone plugin. Enter the OpenCode server’s HTTPS address and password. |
    | **Host fhone with Docker** | Docker Compose and an OpenCode 2 server the container can reach. |
 
-3. If the wizard asks for voice settings, enter them and select **Continue → Test and preview → Finish**. Docker and a newly installed local OpenCode plugin open the pairing screen with the code filled in. A configured gateway offers **Open fhone** or **Save and open fhone**.
+3. With OpenCode on this computer, keep **On this computer** under **Speech**. Select **Continue → Try speaking**, allow the microphone, and say a short phrase. Select **Send recording** or wait for the recording to end. OpenCode answers aloud before you pair. **Test and preview** checks with a preset sample instead. Select **Finish** after either test succeeds.
+4. Docker and a newly installed local OpenCode plugin open the pairing screen with the code filled in. A configured gateway offers **Open fhone** or **Save and open fhone**.
 
 See the [setup workflow diagram](setup-workflow.md) for the steps and options on each path.
 
-Dedicated setup can detect saved provider API keys from OpenCode 1 or a running local OpenCode 2 service. If it finds one Console key, it selects it. Testing copies the selected key into fhone’s dedicated OpenCode. A Console key covers chat and speech. For an account you signed into through your browser, connect to the existing OpenCode instance to use that account. [OpenCode provider accounts](https://opencode.ai/docs/cli/providers/#accounts)
+Local speech uses English models downloaded once when you run the test, about 128 MB. The desktop processes the microphone audio and playback, and OpenCode receives the transcript. The model OpenCode uses for chat can require its own credentials or internet access. Keep the desktop app running while other paired devices use its local speech. Docker and remote OpenCode use speech services reachable from their own host.
+
+Dedicated setup can detect saved provider API keys from OpenCode 1 or a running local OpenCode 2 service. If it finds one Console key, it selects it. Testing copies the selected key into fhone’s dedicated OpenCode. A Console key covers chat and Console speech. To use a browser sign-in you already completed, connect to the existing OpenCode 2 instance. [OpenCode provider accounts](https://opencode.ai/docs/cli/providers/#accounts)
 
 When you bring your own speech service, enter its address and key once. Turn on **Use a separate playback service** if a different service reads replies aloud. Addresses can include a prefix such as `/v1`. **Find models** and **Find voices** load provider suggestions and fill a blank field when the service returns a single confirmed match.
 

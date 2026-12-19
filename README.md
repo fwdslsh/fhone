@@ -9,8 +9,8 @@
 ## Try it
 
 1. Install the macOS, Windows, or Linux app. [Downloads](https://github.com/fwdslsh/fhone/releases)
-2. Choose **OpenCode included with fhone**, **Connect to an existing setup**, or **Host fhone with Docker**. [Desktop setup](docs/setup.md#desktop-app)
-3. For a new setup, enter your voice settings and choose **Test and preview**, then **Finish**.
+2. Choose **Use your OpenCode** if it appears, or select another setup path. [Desktop setup](docs/setup.md#desktop-app)
+3. With OpenCode on this computer, choose local speech and try a spoken exchange before pairing.
 
 Setting up a server or pairing a phone? See [terminal setup](docs/setup.md#terminal), [device pairing](docs/setup.md#pair-another-device), and [experimental phone access from the desktop](docs/desktop-phone-access.md).
 

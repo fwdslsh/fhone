@@ -4,8 +4,9 @@ import { mkdirSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { join } from 'node:path';
 import { gatewayInvitation, gatewayOrigin, matchesOrigin, phoneGatewayOrigin, readSettings, writeSettings } from './settings.mjs';
-import { enrollDesktop, openCodeSetup, setupLink, speechConnection } from './opencode-setup.mjs';
+import { enrollDesktop, localOpenCode, openCodeSetup, setupLink, speechConnection } from './opencode-setup.mjs';
 import { ManagedOpenCode, managedSpeech } from './managed-opencode.mjs';
+import { LocalSpeech } from './local-speech.mjs';
 
 const isMac = process.platform === 'darwin';
 const setupFile = fileURLToPath(new URL('./setup.html', import.meta.url));
@@ -29,6 +30,7 @@ const installLinks = new Map([
 let settingsFile;
 let settings;
 let dedicated;
+let localSpeech;
 let tray;
 let assistant;
 let setup;
@@ -40,7 +42,7 @@ let pendingSetup = setupLink(process.argv);
 let setupInstance;
 let setupConnection;
 let setupKeys;
-let managedPreview;
+let setupPreviewResult;
 
 function show(window) {
   if (window.isMinimized()) window.restore();
@@ -76,7 +78,7 @@ function openSetup(issue = '', instance) {
   setupInstance = instance;
   setupConnection = undefined;
   setupKeys = undefined;
-  managedPreview = undefined;
+  setupPreviewResult = undefined;
   const parent = assistant?.isVisible() ? assistant : undefined;
   const window = new BrowserWindow({
     parent,
@@ -97,8 +99,8 @@ function openSetup(issue = '', instance) {
   });
   setup = window;
   const contents = window.webContents;
-  contents.session.setPermissionRequestHandler((_contents, _permission, respond) => respond(false));
-  contents.session.setPermissionCheckHandler(() => false);
+  configurePermissions(contents, url => contents.mainFrame.url === setupPageUrl &&
+    [setupPageUrl, 'file://', 'file:'].includes(url), false);
   contents.on('will-frame-navigate', (event) => event.preventDefault());
   contents.on('will-redirect', (event) => event.preventDefault());
   contents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -109,7 +111,7 @@ function openSetup(issue = '', instance) {
       setupInstance = undefined;
       setupConnection = undefined;
       setupKeys = undefined;
-      managedPreview = undefined;
+      setupPreviewResult = undefined;
       if (!settings.managed) void dedicated.stop();
     }
   });
@@ -124,18 +126,18 @@ function ensureSetupSender(event) {
       event.senderFrame?.url !== setupPageUrl) throw new Error('This action is available from the gateway setup window.');
 }
 
-function configurePermissions(contents, origin) {
+function configurePermissions(contents, matches, allowSpeakers = true) {
   const trusted = (sender, frame, url) => sender === contents && !contents.isDestroyed() &&
-    frame && matchesOrigin(url, origin);
+    frame && matches(url);
   contents.session.setPermissionCheckHandler((sender, permission, requestingOrigin, details) => {
     if (!trusted(sender, details.isMainFrame, requestingOrigin)) return false;
-    if (permission === 'speaker-selection') return true;
+    if (permission === 'speaker-selection') return allowSpeakers;
     return permission === 'media' && details.mediaType === 'audio' &&
       (!isMac || systemPreferences.getMediaAccessStatus('microphone') === 'granted');
   });
   contents.session.setPermissionRequestHandler((sender, permission, respond, details) => {
     if (!trusted(sender, details.isMainFrame, details.requestingUrl)) return respond(false);
-    if (permission === 'speaker-selection') return respond(true);
+    if (permission === 'speaker-selection') return respond(allowSpeakers);
     if (permission !== 'media' || details.mediaTypes?.length !== 1 || details.mediaTypes[0] !== 'audio') {
       return respond(false);
     }
@@ -223,7 +225,7 @@ function openAssistant(pairingLink, enrollmentCode) {
   });
   assistant = window;
   const contents = window.webContents;
-  configurePermissions(contents, origin);
+  configurePermissions(contents, url => matchesOrigin(url, origin));
   const guardNavigation = (event) => {
     if (!matchesOrigin(event.url, origin)) event.preventDefault();
   };
@@ -328,7 +330,7 @@ function openSetupLink(instance) {
 }
 
 async function start() {
-  const { checkRequirements, checkServices, installWidget, provision } = await provisioner;
+  const { checkRequirements, checkServices, installWidget, provision, startLocalOpenCode } = await provisioner;
   app.userAgentFallback += ` FhoneDesktop/${app.getVersion()}`;
   if (isMac) void app.dock?.hide();
   if (process.platform === 'win32') app.setAppUserModelId('dev.fwdslsh.fhone.desktop');
@@ -337,6 +339,10 @@ async function start() {
   mkdirSync(path, { recursive: true });
   settingsFile = join(path, 'gateway.json');
   settings = readSettings(settingsFile);
+  localSpeech = new LocalSpeech(join(path, 'speech'));
+  await localSpeech.restore().catch(() => {
+    dialog.showErrorBox('Local speech is unavailable', 'Open Gateway setup to restore the local speech models, or check that the speech port is available.');
+  });
   dedicated = new ManagedOpenCode({
     directory: join(path, 'managed'),
     binary: join(source, app.isPackaged ? 'opencode-runtime' : 'packages/desktop/build-resources/opencode',
@@ -352,6 +358,28 @@ async function start() {
     return { origin: settings.origin, managed: settings.managed, phoneOrigin: settings.phoneOrigin, issue: setupIssue || settings.issue,
       handoff: Boolean(setupInstance), kde: process.platform === 'linux' };
   });
+  ipcMain.handle('gateway:detect', async (event) => {
+    ensureSetupSender(event);
+    if (await localOpenCode().catch(() => undefined)) return 'running';
+    if ((await checkRequirements('opencode', services)).ok) return 'installed';
+  });
+  const downloadProgress = (window) => (message) => {
+    if (!window.isDestroyed()) window.webContents.send('gateway:progress', message);
+  };
+  const allowsLocalSpeech = (mode) => (mode === 'managed' && !setupInstance) ||
+    (mode === 'opencode' && (setupConnection?.local === true || (!setupInstance && !setupConnection)));
+  ipcMain.handle('gateway:local-speech', async (event, mode) => {
+    ensureSetupSender(event);
+    if (setupBusy || !allowsLocalSpeech(mode)) return 'Local speech is available for OpenCode on this computer.';
+    setupBusy = true;
+    try {
+      await localSpeech.prepare(downloadProgress(setup));
+    } catch (error) {
+      return error.message;
+    } finally {
+      setupBusy = false;
+    }
+  });
   function setupStatus(connection, message) {
     if (!connection || connection.setup === 'unavailable') {
       return { ok: false, message: 'This OpenCode instance cannot set up the current fhone profile.' };
@@ -364,7 +392,7 @@ async function start() {
     const probe = ++setupProbe;
     setupConnection = undefined;
     setupKeys = undefined;
-    managedPreview = undefined;
+    setupPreviewResult = undefined;
     if (mode === 'opencode-remote' && !setupInstance) {
       return { ok: false, remote: true };
     }
@@ -376,7 +404,7 @@ async function start() {
         const keys = status.installed === 'configure' ? await dedicated.savedKeys() : undefined;
         if (setup !== window || probe !== setupProbe) return;
         setupKeys = keys;
-        return { ...status, proxyTarget: dedicated.origin, savedKeys: keys?.choices };
+        return { ...status, localSpeech: status.ok, proxyTarget: dedicated.origin, savedKeys: keys?.choices };
       } catch (error) {
         return { ok: false, message: error.message };
       }
@@ -388,19 +416,20 @@ async function start() {
         const connection = dedicated.connection;
         const status = await connection.status();
         if (setup !== window || probe !== setupProbe) return;
-        setupConnection = { mode, connection };
-        return setupStatus(status, 'Dedicated OpenCode is ready on this computer.');
+        setupConnection = { mode, connection, local: true };
+        return { ...setupStatus(status, 'Dedicated OpenCode is ready on this computer.'), localSpeech: true };
       }
       const connected = await openCodeSetup(instance).catch(() => undefined);
       if (setup !== window || probe !== setupProbe) return;
       if (connected) {
-        setupConnection = { mode, connection: connected };
-        return setupStatus(connected);
+        setupConnection = { mode, connection: connected, local: true };
+        return { ...setupStatus(connected), localSpeech: true };
       }
       setupConnection = undefined;
       if (instance) return { ok: false, remote: true, message: 'Enter the OpenCode address and password for the server that opened setup.' };
     }
-    return checkRequirements(mode, services);
+    const status = await checkRequirements(mode, services);
+    return { ...status, localSpeech: mode === 'opencode' && status.ok };
   });
   ipcMain.handle('gateway:locate', async (event, remote) => {
     ensureSetupSender(event);
@@ -429,30 +458,48 @@ async function start() {
     try {
       const managed = mode === 'managed' && !setupInstance;
       const connection = managed ? await startDedicated() : mode === setupConnection?.mode ? setupConnection?.connection : undefined;
-      if (connection) {
-        if (action === 'preview') {
-          let speech;
-          let model;
-          let consoleKey;
-          if (managed) {
-            managedPreview = undefined;
-            const imported = input?.credentialId ? await setupKeys?.read(input.credentialId) : undefined;
-            if (input?.credentialId && !imported) return { issue: 'Choose a saved key or enter an API key.' };
-            const customSpeech = input?.customSpeech === true;
-            if (!customSpeech && imported && imported.provider !== 'opencode') return { issue: 'Add your speech services to use this key.' };
-            const modelKey = imported?.key ?? input?.modelKey;
-            speech = managedSpeech({ customSpeech, modelKey });
-            const checked = await dedicated.checkModel(modelKey, customSpeech, imported?.provider);
-            if (checked.issue) return { issue: checked.issue };
-            model = checked.model;
-            if (imported && !customSpeech) consoleKey = modelKey;
-          }
-          const result = await connection.check({ action, connection: speech ?? speechConnection(input), model });
-          if (managed && result.verification && setup === window) {
-            managedPreview = { verification: result.verification, credentialId: input?.credentialId, model, consoleKey };
-          }
-          return result;
+      if (action === 'preview' && (connection || (mode === 'opencode' && allowsLocalSpeech(mode) && (input?.localSpeech || input?.utterance)))) {
+        setupPreviewResult = undefined;
+        const offline = input?.localSpeech === true;
+        if (offline && !allowsLocalSpeech(mode)) return { issue: 'Local speech needs an OpenCode server on this computer.' };
+        let speech = offline ? await localSpeech.prepare(downloadProgress(window)) : undefined;
+        let model;
+        let consoleKey;
+        if (managed) {
+          const imported = input?.credentialId ? await setupKeys?.read(input.credentialId) : undefined;
+          if (input?.credentialId && !imported) return { issue: 'Choose a saved key or enter an API key.' };
+          const customSpeech = input?.customSpeech === true;
+          if (!offline && !customSpeech && imported && imported.provider !== 'opencode') return { issue: 'Add your speech services to use this key.' };
+          const modelKey = imported?.key ?? input?.modelKey;
+          speech ??= managedSpeech({ customSpeech, modelKey });
+          const checked = await dedicated.checkModel(modelKey, !offline && customSpeech, imported?.provider);
+          if (checked.issue) return { issue: checked.issue };
+          model = checked.model;
+          if (imported && !offline && !customSpeech) consoleKey = modelKey;
         }
+        speech ??= speechConnection(input);
+        let result;
+        if (connection) {
+          result = await connection.check({ action, connection: speech, model, utterance: input?.utterance });
+        } else {
+          let opencode = await localOpenCode().catch(() => undefined);
+          if (!opencode) {
+            await startLocalOpenCode(services);
+            opencode = await localOpenCode().catch(() => undefined);
+          }
+          if (!opencode) return { issue: 'Could not reach the local OpenCode service. Open OpenCode and try again.' };
+          const { setupPreview } = await import(pathToFileURL(join(services.root, 'packages/gateway/src/setup-check.mjs')).href);
+          result = await setupPreview({ ...speech, opencode, utterance: input?.utterance });
+          if (result.audio && result.transcript && !result.openCodeIssue && !result.transcriptionIssue && !result.speechIssue) {
+            result.verification = crypto.randomUUID();
+          }
+        }
+        if (result.verification && setup === window) {
+          setupPreviewResult = { mode, verification: result.verification, offline, credentialId: input?.credentialId, model, consoleKey };
+        }
+        return result;
+      }
+      if (connection) {
         if (action === 'catalog') return await connection.check({
           action, target: input?.target,
           endpoint: { url: input?.endpoint?.url?.trim(), model: input?.endpoint?.model?.trim() || undefined,
@@ -461,9 +508,7 @@ async function start() {
         return { issue: 'Choose a setup check.' };
       }
       if (setupInstance || mode === 'opencode-remote') return { issue: 'Connect to the OpenCode instance first.' };
-      return await checkServices(mode, services, action, input, message => {
-        if (!window.isDestroyed()) window.webContents.send('gateway:progress', message);
-      });
+      return await checkServices(mode, services, action, input, downloadProgress(window));
     } catch (error) {
       return { issue: error.message };
     } finally {
@@ -486,13 +531,18 @@ async function start() {
         : choice?.mode === setupConnection?.mode ? setupConnection?.connection : undefined;
       const phoneOrigin = dedicatedChoice && choice.phoneOrigin !== undefined ? phoneGatewayOrigin(choice.phoneOrigin) : undefined;
       if (dedicatedChoice) await dedicated.checkPhoneAddress(phoneOrigin, net.fetch);
+      const offline = choice.config?.localSpeech === true;
+      const preview = setupPreviewResult?.mode === choice.mode &&
+        setupPreviewResult?.verification === choice.verification ? setupPreviewResult : undefined;
+      if (choice.config && (dedicatedChoice || offline) && (!preview || preview.offline !== offline ||
+          preview.credentialId !== choice.config.credentialId || (offline && !allowsLocalSpeech(choice.mode)))) {
+        return 'Test the current model and voice settings before finishing setup.';
+      }
+      const local = offline ? await localSpeech.prepare() : undefined;
+      if (local) await localSpeech.activate();
       if (connection) {
         const config = choice.config;
-        const preview = dedicatedChoice && managedPreview?.verification === choice.verification && managedPreview;
-        if (dedicatedChoice && config && (!preview || preview.credentialId !== config.credentialId)) {
-          return 'Test the current model and voice settings before finishing setup.';
-        }
-        const speech = config && ((dedicatedChoice && managedSpeech({ ...config, modelKey: preview.consoleKey ?? config.modelKey })) || speechConnection(config));
+        const speech = config && (local ?? ((dedicatedChoice && managedSpeech({ ...config, modelKey: preview?.consoleKey ?? config.modelKey })) || speechConnection(config)));
         const result = await connection.check({
           action: 'finish', connection: speech, verification: choice.verification, model: preview?.model
         });
@@ -507,9 +557,7 @@ async function start() {
       } else if (choice?.mode === 'connect') {
         ({ origin, code } = gatewayInvitation(choice.origin, choice.code));
       } else {
-        const result = await provision(choice?.mode, services, choice?.config, message => {
-          if (!window.isDestroyed()) window.webContents.send('gateway:progress', message);
-        });
+        const result = await provision(choice?.mode, services, local ?? choice?.config, downloadProgress(window));
         origin = gatewayOrigin(result.url);
         code = result.code;
       }
@@ -577,6 +625,7 @@ if (app.requestSingleInstanceLock()) {
   if (app.isPackaged && !isMac) app.setAsDefaultProtocolClient('fhone');
   app.on('before-quit', (event) => {
     quitting = true;
+    localSpeech?.close();
     if (dedicated?.active) {
       event.preventDefault();
       void dedicated.stop().finally(() => app.quit());

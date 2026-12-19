@@ -19,13 +19,10 @@ export function setupLink(args = []) {
 }
 
 export async function openCodeSetup(instanceId, remote, signal) {
-  const service = remote ? undefined : await Service.discover({ version: version => /^2\./.test(version) });
-  if (!remote && !service?.auth?.password) return;
-  const origin = gatewayOrigin(remote?.url ?? service.url);
-  const authorization = remote
-    ? `Basic ${Buffer.from(`opencode:${remote.password}`).toString('base64')}`
-    : new Headers(Service.headers(service)).get('Authorization');
-  if (!authorization) return;
+  const service = remote ? { url: gatewayOrigin(remote.url), username: 'opencode', password: remote.password } : await localOpenCode();
+  if (!service) return;
+  const origin = service.url;
+  const authorization = `Basic ${Buffer.from(`${service.username}:${service.password}`).toString('base64')}`;
   const request = async (method, input, timeout, abort) => {
     let response;
     try {
@@ -55,8 +52,16 @@ export async function openCodeSetup(instanceId, remote, signal) {
     ...status, openCodeOrigin: origin,
     status: () => request('status', undefined, 8500),
     phone: (origin, abort) => request('phone', { origin: origin ?? null }, 5000, abort),
-    check: (input) => request('setup', { ...input, instanceId: status.instanceId }, 60_000)
+    check: (input) => request('setup', { ...input, instanceId: status.instanceId }, input.utterance ? 85_000 : 60_000)
   };
+}
+
+export async function localOpenCode() {
+  const service = await Service.discover({ version: version => /^2\./.test(version) });
+  if (!service?.auth?.password) return;
+  const url = new URL(gatewayOrigin(service.url));
+  if (!['127.0.0.1', '[::1]', 'localhost'].includes(url.hostname)) return;
+  return { url: url.origin, username: service.auth.username, password: service.auth.password };
 }
 
 export function speechConnection(input) {

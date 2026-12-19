@@ -26,13 +26,21 @@ let previewUrl;
 let requirementRequest = 0;
 let savedKeys = [];
 let rememberedKey;
+let localAvailable = false;
+let detectedRoute = false;
+let recording;
+const speechChoices = new Map();
 
 function selectedKey() {
   return savedKeys.find(key => key.id === item('saved-key').value);
 }
 
-function customSpeech() {
-  return selectedKey()?.console === false || item('custom-speech').checked;
+function speechMode() {
+  const options = ['custom'];
+  if (localAvailable) options.unshift('local');
+  if (mode === 'managed' && selectedKey()?.console !== false) options.splice(localAvailable ? 1 : 0, 0, 'console');
+  const preference = speechChoices.get(mode);
+  return options.includes(preference) ? preference : options[0];
 }
 
 function message(id, text) {
@@ -68,8 +76,9 @@ function updateFields() {
   const finish = step === 'finish';
   const hosted = installed === 'ready';
   const saved = selectedKey();
-  const custom = customSpeech();
-  const showSpeech = voice && (mode !== 'managed' || custom);
+  const speech = speechMode();
+  const custom = speech === 'custom';
+  const showSpeech = voice && custom;
   const separatePlayback = item('separate-playback').checked;
   const phone = finish && mode === 'managed';
   const auth = item('auth').value;
@@ -84,11 +93,14 @@ function updateFields() {
       ? ['Connect to your OpenCode server', 'Fhone will look for the server that opened this setup.']
       : routes[mode],
     voice: mode === 'managed'
-      ? ['Set up your model and voice', 'An OpenCode Console key covers both. You can also connect your own speech services.']
-      : ['Choose your voice services', 'Choose the services that transcribe your speech and read replies aloud.'],
+      ? ['Set up your model and voice', 'Choose how you want to talk to the OpenCode included with fhone.']
+      : ['Choose your voice services', localAvailable
+        ? 'Use local speech or connect a speech service you already use.'
+        : 'Choose the services that transcribe your speech and read replies aloud.'],
     finish: [hosted ? 'Ready to connect' : 'Test and finish', hosted
       ? 'Fhone is already set up on this gateway. Open the app to start a conversation.'
-      : 'Play a short sample and check that your speech services work before finishing.']
+      : localAvailable ? 'Try your microphone and hear a short reply before pairing.'
+        : 'Play a short sample and check that your speech services work before finishing.']
   };
   const [title, description] = headings[step];
   item('step-title').textContent = title;
@@ -115,13 +127,14 @@ function updateFields() {
   active('managed', voice && mode === 'managed', !voice || mode !== 'managed' || busy);
   active('saved-keys', savedKeys.length > 0);
   active('manual-key', !saved);
-  active('custom-speech-option', saved?.console !== false);
-  active('saved-key-speech', saved?.console === false);
   active('console-help', !custom);
-  active('custom-help', custom);
+  active('custom-help', speech !== 'console');
   item('model-key-label').textContent = custom ? 'OpenAI API key (optional)' : 'OpenCode Console API key';
   item('model-key').disabled = Boolean(saved);
-  item('model-key').required = !custom && !saved;
+  item('model-key').required = speech === 'console' && !saved;
+  active('speech-choice', voice && localAvailable, !voice || !localAvailable || busy);
+  active('console-speech-option', mode === 'managed' && saved?.console !== false);
+  for (const choice of document.querySelectorAll('input[name="speech"]')) choice.checked = choice.value === speech;
   active('speech', showSpeech);
   for (const section of item('speech').querySelectorAll('fieldset')) section.disabled = !showSpeech || busy;
   active('playback-connection', showSpeech && separatePlayback, !showSpeech || !separatePlayback || busy);
@@ -130,21 +143,25 @@ function updateFields() {
   item('stt-url-label').textContent = `${service} base URL`;
   item('stt-token-label').textContent = `${service} API key`;
   active('finish-step', finish);
+  active('spoken-test', finish && !hosted && localAvailable, busy);
+  item('record').textContent = recording ? 'Send recording' : 'Try speaking';
+  item('record').classList.toggle('secondary', tested);
+  active('install-plugin-note', finish && mode === 'opencode' && !installed && localAvailable);
   active('phone-access', phone, !phone || busy);
   active('phone-settings', phone && item('allow-phone').checked);
   active('widget-options', kde && !handoff && (finish || (connection && mode === 'connect')));
-  item('widget').disabled = busy;
+  item('widget').disabled = busy || Boolean(recording);
   item('back').hidden = number === 1;
-  item('back').disabled = busy;
+  item('back').disabled = busy || Boolean(recording);
   item('test').hidden = !finish || hosted;
-  item('test').disabled = busy;
-  item('test').classList.toggle('secondary', tested);
+  item('test').disabled = busy || Boolean(recording);
+  item('test').classList.toggle('secondary', tested || localAvailable);
   item('submit').hidden = choosing || (finish && !hosted && !tested);
   item('submit').textContent = connection && mode === 'connect' ? 'Connect'
     : connection && needsAddress ? 'Connect to OpenCode'
       : finish ? hosted ? mode === 'managed' ? 'Save and open fhone' : 'Open fhone' : 'Finish'
         : 'Continue';
-  item('submit').disabled = choosing || busy || checking ||
+  item('submit').disabled = choosing || busy || Boolean(recording) || checking ||
     (connection && mode !== 'connect' && !ready && !needsAddress) || (finish && !hosted && !tested);
   updateActions();
 }
@@ -173,6 +190,7 @@ function resetTest() {
 async function requirements() {
   const request = ++requirementRequest;
   checking = mode !== 'connect';
+  localAvailable = false;
   ready = false;
   installed = undefined;
   needsAddress = false;
@@ -185,7 +203,7 @@ async function requirements() {
     const result = await window.gatewaySetup.requirements(mode);
     if (request !== requirementRequest) return;
     showRequirements(result);
-    if (result.ok && (mode === 'managed' || handoff || (mode === 'opencode' && result.installed))) {
+    if (result.ok && (mode === 'managed' || handoff || (mode === 'opencode' && (result.installed || detectedRoute)))) {
       skipConnection = true;
       afterConnection();
     }
@@ -203,6 +221,7 @@ function showRequirements(result) {
   ready = result.ok;
   installed = result.installed;
   needsAddress = result.remote === true;
+  localAvailable = result.localSpeech === true;
   savedKeys = result.savedKeys ?? [];
   item('saved-key').replaceChildren(new Option('Enter an API key', ''), ...savedKeys.map(key =>
     new Option(`Use saved ${key.provider} key (${key.source})`, key.id)));
@@ -247,8 +266,9 @@ function endpoint(kind) {
 
 function draft(mode) {
   return {
+    localSpeech: speechMode() === 'local',
     ...(mode === 'managed' ? {
-      credentialId: selectedKey()?.id, modelKey: selectedKey() ? undefined : item('model-key').value, customSpeech: customSpeech()
+      credentialId: selectedKey()?.id, modelKey: selectedKey() ? undefined : item('model-key').value, customSpeech: speechMode() === 'custom'
     } : {}),
     opencode: mode === 'docker' ? {
       url: item('opencode-url').value, auth: item('auth').value, username: item('username').value,
@@ -259,13 +279,15 @@ function draft(mode) {
 }
 
 function showTest(result) {
-  const checks = [
-    result.openCodeIssue ?? 'OpenCode connection verified.',
-    result.speechIssue ?? 'Speech preview generated.',
-    result.transcriptionIssue ?? (result.transcript
-      ? installed ? 'Transcription verified.' : `Transcription heard “${result.transcript}”`
-      : 'Transcription will run once speech can generate a sample.')
-  ];
+  const checks = [];
+  if (result.openCodeIssue) checks.push(result.openCodeIssue);
+  else if (result.audio || result.reply) checks.push('OpenCode connection verified.');
+  if (result.speechIssue) checks.push(result.speechIssue);
+  else if (result.audio) checks.push('Speech preview generated.');
+  if (result.transcriptionIssue) checks.push(result.transcriptionIssue);
+  else if (result.transcript) checks.push(result.reply ? `Heard “${result.transcript}”`
+    : installed ? 'Transcription verified.' : `Transcription heard “${result.transcript}”`);
+  if (result.reply) checks.push(`OpenCode replied “${result.reply}”`);
   item('test-details').replaceChildren(...checks.map(text => {
     const entry = document.createElement('li');
     entry.textContent = text;
@@ -302,6 +324,9 @@ window.gatewaySetup.read().then(({ origin, managed, phoneOrigin, issue, kde: has
     go('connection');
   } else updateFields();
   message('error', issue);
+  if (!handoff && !origin) {
+    void window.gatewaySetup.detect().then(detected => { item('detected-opencode').hidden = !detected; }).catch(() => {});
+  }
 }).catch(() => message('error', 'Setup is unavailable. Close and reopen this window.'));
 
 item('connect-existing').addEventListener('click', () => {
@@ -312,6 +337,7 @@ item('connect-existing').addEventListener('click', () => {
 for (const button of document.querySelectorAll('[data-route]')) {
   button.addEventListener('click', () => {
     fromExisting = step === 'existing';
+    detectedRoute = button.id === 'detected-opencode';
     mode = button.dataset.route;
     skipConnection = false;
     go('connection');
@@ -334,6 +360,7 @@ item('retry').addEventListener('click', () => void requirements());
 form.addEventListener('input', event => {
   const id = event.target.id;
   if (id === 'saved-key') rememberedKey = selectedKey() ?? null;
+  if (event.target.name === 'speech') speechChoices.set(mode, event.target.value);
   if (step === 'voice' || id === 'opencode-url' || id === 'username' || id === 'password' || id === 'opencode-token' || id === 'auth') {
     const transcriptionChanged = ['stt-url', 'stt-token'].includes(id);
     const playbackChanged = ['separate-playback', 'tts-url', 'tts-token'].includes(id) ||
@@ -382,13 +409,69 @@ for (const button of catalogButtons) {
 item('widget').addEventListener('click', () => {
   void run(window.gatewaySetup.installWidget, 'Installing the Plasma widget…', 'Widget installed. Add fhone from Plasma’s widget picker.');
 });
+async function preview(utterance) {
+  const result = await window.gatewaySetup.check({ mode, action: 'preview', input: { ...draft(mode), utterance } });
+  if (result.issue) return result.issue;
+  showTest(result);
+}
+
 item('test').addEventListener('click', () => {
   resetTest();
+  void run(() => preview(), 'Checking OpenCode and both speech services…');
+});
+item('record').addEventListener('click', () => {
+  if (recording) return recording.stop();
+  resetTest();
   void run(async () => {
-    const result = await window.gatewaySetup.check({ mode, action: 'preview', input: draft(mode) });
-    if (result.issue) return result.issue;
-    showTest(result);
-  }, 'Checking OpenCode and both speech services…');
+    if (speechMode() === 'local') {
+      const issue = await window.gatewaySetup.prepareLocalSpeech(mode);
+      if (issue) return issue;
+    }
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true } });
+      const capture = new MediaRecorder(stream);
+      const chunks = [];
+      capture.ondataavailable = ({ data }) => chunks.push(data);
+      const finish = () => {
+        clearTimeout(timer);
+        stream.getTracks().forEach(track => track.stop());
+        recording = undefined;
+        message('record-status', '');
+        updateFields();
+      };
+      const timer = setTimeout(() => capture.stop(), 8000);
+      capture.onerror = () => {
+        finish();
+        message('error', 'Could not record from the microphone. Try again.');
+      };
+      capture.onstop = () => {
+        if (!recording) return;
+        finish();
+        void run(async () => {
+          let mono;
+          try {
+            const encoded = await new Blob(chunks).arrayBuffer();
+            mono = (await new OfflineAudioContext(1, 1, 16_000).decodeAudioData(encoded)).getChannelData(0);
+          } catch {
+            return 'Could not read the microphone recording. Try again.';
+          }
+          const pcm = new Uint8Array(Math.min(mono.length, 128_000) * 2);
+          const view = new DataView(pcm.buffer);
+          for (let i = 0; i < pcm.length / 2; i++) view.setInt16(i * 2, Math.max(-32768, Math.min(32767, mono[i] * 32768)), true);
+          let bytes = '';
+          for (let offset = 0; offset < pcm.length; offset += 8192) bytes += String.fromCharCode(...pcm.subarray(offset, offset + 8192));
+          return preview(btoa(bytes));
+        }, 'Waiting for OpenCode to reply…');
+      };
+      capture.start();
+      recording = capture;
+      message('record-status', 'Listening for up to eight seconds. Select Send recording when you are done.');
+    } catch {
+      stream?.getTracks().forEach(track => track.stop());
+      return 'Microphone unavailable. Check the system permission for fhone and try again.';
+    }
+  }, 'Getting the microphone ready…');
 });
 
 function afterConnection() {

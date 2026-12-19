@@ -100,7 +100,7 @@ jobs:
           ARCH: ${{ matrix.arch }}
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: |
-          npm ci
+          npm ci --cpu "$ARCH"
           npm test
           npm run prepare:opencode -- "$ARCH"
           npm version "$VERSION" --no-git-tag-version --ignore-scripts --allow-same-version

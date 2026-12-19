@@ -203,7 +203,7 @@ export async function checkServices(mode, options, action, draft, status = () =>
     if (action === 'catalog') return check.setupCatalog(input);
     const openCode = async () => {
       const command = openCodeCommand(options);
-      await command(['service', 'start'], { timeout: 30_000 });
+      await startLocalOpenCode(options);
       const info = JSON.parse(await command(['api', 'GET', '/api/info'], { timeout: 8000 }));
       if (!/^2\./.test(info.version)) return 'The gateway needs an OpenCode 2 server.';
     };
@@ -222,6 +222,10 @@ export async function checkServices(mode, options, action, draft, status = () =>
     progress: 'Could not run the check in Docker. Check the Docker engine and use a matching fhone image.'
   });
   return JSON.parse(output.split(/\r?\n/).at(-1));
+}
+
+export function startLocalOpenCode(options) {
+  return openCodeCommand(options)(['service', 'start'], { timeout: 30_000 });
 }
 
 async function docker(options, input, status) {

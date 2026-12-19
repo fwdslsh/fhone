@@ -18,6 +18,8 @@
     <form>
       <div id="step-body">
         <fieldset id="start" class="choices" aria-label="Setup type" disabled hidden>
+          <button type="button" id="detected-opencode" data-route="opencode" aria-labelledby="detected-label" aria-describedby="detected-description" hidden>
+            <strong id="detected-label">Use your OpenCode</strong><small id="detected-description">OpenCode 2 is available on this computer. Use the models and sign-in you already set up.</small></button>
           <button type="button" data-route="managed" aria-labelledby="managed-label" aria-describedby="managed-description">
             <strong id="managed-label">OpenCode included with fhone</strong><small id="managed-description">Fhone runs a dedicated OpenCode for you and keeps its settings separate.</small></button>
           <button type="button" id="connect-existing" aria-labelledby="existing-label" aria-describedby="existing-description">
@@ -96,8 +98,13 @@
               </div>
               <p id="custom-help" hidden>Leave the key blank to use the chat model already available to the desktop app.</p>
             </div>
-            <label id="custom-speech-option"><input type="checkbox" id="custom-speech"> Use my own speech services</label>
-            <p id="saved-key-speech" hidden>This key connects the chat model. Choose a speech service below.</p>
+          </fieldset>
+          <fieldset id="speech-choice" disabled hidden>
+            <legend>Speech</legend>
+            <label><input type="radio" name="speech" value="local"> On this computer</label>
+            <p>English speech. One-time download of about 128 MB. Microphone audio stays on this computer. OpenCode receives the transcript.</p>
+            <label id="console-speech-option"><input type="radio" name="speech" value="console"> OpenCode Console speech</label>
+            <label><input type="radio" name="speech" value="custom"> Use my own speech services</label>
           </fieldset>
           <div id="speech" hidden>
             <fieldset disabled>
@@ -139,6 +146,13 @@
           <p id="catalog-status" role="status" hidden></p>
         </section>
         <section id="finish-step" hidden>
+          <p id="install-plugin-note" hidden>Finishing will install the fhone plugin and restart this OpenCode service.</p>
+          <fieldset id="spoken-test" disabled hidden>
+            <legend>Try a conversation</legend>
+            <p id="spoken-help">Record a short phrase. OpenCode will answer out loud.</p>
+            <button class="secondary" type="button" id="record">Try speaking</button>
+            <p id="record-status" role="status" hidden></p>
+          </fieldset>
           <section id="test-result" aria-label="Connection test results" hidden>
             <ul id="test-details" aria-live="polite"></ul>
             <audio id="preview" controls aria-label="Voice preview" hidden></audio>

@@ -1,14 +1,15 @@
 import { _electron, expect } from '@playwright/test';
 import { OpenCode } from '@opencode/client';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import type { Profile } from '../packages/protocol/src/index';
 import pluginPackage from '../packages/opencode-plugin/package.json';
 import { openCodeFixture } from './opencode-fixture';
 
 const binary = process.env.FHONE_TEST_OPENCODE ?? 'opencode';
 const manual = process.env.FHONE_TEST_MANUAL === '1';
+const speechModels = process.env.FHONE_TEST_SPEECH_MODELS;
 const archive = resolve(process.env.FHONE_TEST_PLUGIN ?? `packages/opencode-plugin/dist/${pluginPackage.name}-${pluginPackage.version}.tgz`);
 const temporary = await mkdtemp(join(process.env.FHONE_TEST_TMP ?? tmpdir(), 'fhone-opencode-test-'));
 const config = join(temporary, 'config');
@@ -51,11 +52,20 @@ const setupFixture = Bun.serve({
     const input = await request.json() as {
       messages: { role: string; content?: unknown; tool_calls?: unknown[] }[];
       tools?: { function?: { name: string } }[];
+      stream?: boolean;
     };
     const completed = input.messages.at(-1)?.role === 'tool';
     let delta: object;
     let finish: string;
-    if (completed) {
+    if (input.messages.some(entry => entry.role === 'user' && JSON.stringify(entry.content).includes('This is a microphone test'))) {
+      if (!input.stream) return Response.json({
+        id: 'fhone-voice-preview', object: 'chat.completion', created: 1, model: 'setup-fixture',
+        choices: [{ index: 0, message: { role: 'assistant', content: 'I can hear you clearly.' }, finish_reason: 'stop' }],
+        usage: { prompt_tokens: 30, completion_tokens: 6, total_tokens: 36 }
+      });
+      delta = { content: 'I can hear you clearly.' };
+      finish = 'stop';
+    } else if (completed) {
       toolResults.push(JSON.stringify(input.messages.at(-1)!.content));
       delta = { content: 'The setup tool has replied.' };
       finish = 'stop';
@@ -97,7 +107,8 @@ async function install(path: string) {
   const unpack = Bun.spawnSync(['tar', '-xzf', path, '-C', temporary]);
   if (unpack.exitCode !== 0) throw new Error(unpack.stderr.toString());
   await writeFile(join(config, 'opencode', 'opencode.json'), JSON.stringify({
-    plugins: [{ package: join(temporary, 'package'), options: { port: 0 } }],
+    model: 'fixture/setup-fixture',
+    ...(speechModels ? {} : { plugins: [{ package: join(temporary, 'package'), options: { port: 0 } }] }),
     providers: { fixture: {
       package: '@opencode/ai/providers/openai-compatible',
       settings: { baseURL: setupFixture.url.href, apiKey: 'fixture-chat-key' },
@@ -232,6 +243,7 @@ async function finishSetup(upstream: string, instanceId: string, link: string) {
     await expect(setup.getByRole('button', { name: 'Host fhone with Docker' })).toBeHidden();
     await expect(setup.getByLabel('OpenCode address')).toBeHidden();
     const nextStep = setup.getByRole('button', { name: 'Continue', exact: true });
+    await setup.getByRole('radio', { name: 'Use my own speech services' }).check();
     await setup.getByLabel('Speech service base URL').fill(endpoint.url);
     await setup.getByLabel('Transcription model ID').fill(endpoint.model);
     await setup.getByLabel('Speech service API key').fill(testKey);
@@ -311,7 +323,7 @@ The agent’s link opened the fhone setup window for the disposable OpenCode ins
   Transcription and speech model ID  fixture-model
   Default voice ID                   setup-voice
 
-Enter those values, then select Continue, Test and preview, and Finish.
+Select Use my own speech services and enter those values. Then select Continue, Test and preview, and Finish.
 Fhone should open Voice already paired.
 ${sample?.length ? 'The preview uses a local synthesized test phrase.' : 'The preview uses a brief tone.'}
 You can also type a message in Transcript or try your microphone. The fixture
@@ -327,10 +339,67 @@ Quit fhone from its tray icon or press Ctrl+C here to remove the test instance.
   }
 }
 
+async function firstRunWithLocalSpeech(upstream: string, models: string) {
+  const electron = process.env.FHONE_TEST_ELECTRON;
+  if (!electron) throw new Error('Provide the desktop executable in FHONE_TEST_ELECTRON.');
+  const moonshine = 'sherpa-onnx-moonshine-tiny-en-quantized-2026-02-27';
+  const pocket = 'sherpa-onnx-pocket-tts-int8-2026-01-26';
+  const data = join(config, 'fhone');
+  const speech = join(data, 'speech');
+  await mkdir(speech, { recursive: true });
+  await symlink(join(models, moonshine), join(speech, moonshine));
+  await symlink(join(models, pocket), join(speech, pocket));
+  const client = OpenCode.make({ baseUrl: upstream, headers: { authorization } });
+  const sessionCount = () => client.session.list({ limit: 25 }).then(result => result.data.length);
+  const before = await sessionCount();
+  const args = [resolve('packages/desktop'), '--use-fake-device-for-media-stream',
+    `--use-file-for-fake-audio-capture=${join(models, moonshine, 'test_wavs', '0.wav')}`];
+  const launchDesktop = () => _electron.launch({ executablePath: electron, args, env: {
+    ...env, HOME: temporary, PATH: `${dirname(binary)}:${process.env.PATH ?? ''}`
+  } });
+  const app = await launchDesktop();
+  let reopened;
+  try {
+    const wizard = await app.firstWindow();
+    await wizard.getByRole('button', { name: 'Use your OpenCode', exact: true }).click();
+    await expect(wizard.getByRole('radio', { name: 'On this computer' })).toBeChecked();
+    await expect(wizard.getByLabel('Speech service API key')).toBeHidden();
+    await wizard.getByRole('button', { name: 'Continue', exact: true }).click();
+    await wizard.getByRole('button', { name: 'Try speaking' }).click();
+    await expect(wizard.getByText('Listening for up to eight seconds.', { exact: false })).toBeVisible();
+    const checks = wizard.getByRole('region', { name: 'Connection test results' });
+    await expect(checks).toBeVisible({ timeout: 35_000 });
+    await expect(checks).toContainText('OpenCode replied “I can hear you clearly.”');
+    await expect(wizard.getByText(/Heard .*your country/)).toBeVisible();
+    await expect.poll(() => wizard.locator('audio').evaluate((audio: HTMLAudioElement) => audio.duration)).toBeGreaterThan(.5);
+    expect(await sessionCount()).toBe(before);
+    expect(await Bun.file(join(data, 'gateway.json')).exists()).toBe(false);
+    expect(speechCalls).toHaveLength(0);
+    const opened = app.waitForEvent('window');
+    await wizard.getByRole('button', { name: 'Finish', exact: true }).click();
+    const paired = await opened;
+    await paired.getByRole('button', { name: 'Pair device' }).click();
+    await expect(paired.getByRole('button', { name: 'Start conversation' })).toBeEnabled();
+    const { port, token } = await Bun.file(join(speech, 'connection.json')).json();
+    const modelsUrl = `http://127.0.0.1:${port}/v1/models`;
+    expect((await fetch(modelsUrl)).status).toBe(401);
+    await app.close();
+    reopened = await launchDesktop();
+    await expect((await reopened.firstWindow()).getByRole('button', { name: 'Start conversation' })).toBeEnabled();
+    expect((await fetch(modelsUrl, { headers: { authorization: `Bearer ${token}` } })).ok).toBe(true);
+    console.log('Verified automatic OpenCode detection, real local speech and microphone round trip before pairing, plugin installation, pairing, and local speech after restart.');
+  } finally {
+    await reopened?.close();
+    await app.close().catch(() => {});
+    await Bun.spawn([binary, 'service', 'stop'], { cwd: workspace, env, stdout: 'ignore', stderr: 'ignore' }).exited;
+  }
+}
+
 async function main() {
   await Promise.all([mkdir(join(config, 'opencode'), { recursive: true }), mkdir(workspace), mkdir(alternate)]);
   await install(archive);
   let upstream = await launch();
+  if (speechModels) return firstRunWithLocalSpeech(upstream, speechModels);
   const rejected = await fetch(new URL('/api/rpc/fhone/pair', upstream), {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}'
   });

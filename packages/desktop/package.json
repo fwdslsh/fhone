@@ -16,7 +16,8 @@
     "dist:linux": "npm run build:plugin && npm run prepare:opencode && electron-builder --linux"
   },
   "dependencies": {
-    "@opencode/client": "2.2.6"
+    "@opencode/client": "2.2.6",
+    "sherpa-onnx-node": "2.0.4"
   },
   "devDependencies": {
     "electron": "45.7.0",
@@ -31,6 +32,7 @@
     "protocols": [{ "name": "fhone setup", "schemes": ["fhone"] }],
     "extraResources": [
       { "from": "../../LICENSE", "to": "LICENSE" },
+      { "from": "notices", "to": "notices" },
       { "from": "../setup", "to": "setup", "filter": ["provision.mjs"] },
       { "from": "../opencode-plugin/dist/fhone-opencode-plugin", "to": "opencode-plugin" },
       { "from": "build-resources/opencode", "to": "opencode-runtime" },
@@ -47,12 +49,14 @@
         ]
       }
     ],
+    "asarUnpack": ["node_modules/sherpa-onnx-*/**/*"],
     "files": [
       "main.mjs",
       "settings.mjs",
       "opencode-setup.mjs",
       "opencode-credentials.mjs",
       "managed-opencode.mjs",
+      "local-speech.mjs",
       "setup.html",
       "setup.css",
       "setup.js",

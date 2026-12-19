@@ -4,6 +4,7 @@ const previewText = 'Hello. This is how your assistant will sound in fhone.';
 const playbackRate = 24_000;
 const inputRate = 16_000;
 const maxAudioBytes = playbackRate * 2 * 8;
+const maxUtteranceBytes = inputRate * 2 * 8;
 
 function failure(service, error) {
   const status = error?.status;
@@ -74,11 +75,8 @@ function deadline(ms, signal) {
 
 async function checkOpenCode(config, signal) {
   try {
-    const headers = {};
-    if (config.password !== undefined) headers.Authorization = `Basic ${Buffer.from(`${config.username}:${config.password}`).toString('base64')}`;
-    else if (config.token) headers.Authorization = `Bearer ${config.token}`;
     const info = await readJson(await fetch(`${config.url.replace(/\/+$/, '')}/api/info`, {
-      headers, redirect: 'error', signal: deadline(10_000, signal)
+      headers: openCodeHeaders(config), redirect: 'error', signal: deadline(10_000, signal)
     }));
     return /^2\./.test(info?.version) ? undefined : 'The gateway needs an OpenCode 2 server.';
   } catch (error) {
@@ -86,23 +84,33 @@ async function checkOpenCode(config, signal) {
   }
 }
 
-async function checkSpeech({ stt, tts, voice }, signal) {
-  let samples;
-  try {
-    const response = await speechRequest(tts, previewText, voice, deadline(25_000, signal));
-    const bytes = await readBytes(response, maxAudioBytes);
-    const type = response.headers.get('Content-Type') ?? '';
-    if (/json|text|wav|mpeg/i.test(type) || bytes.length < playbackRate / 5 || bytes.length % 2 ||
-        ['RIFF', 'OggS', 'fLaC'].includes(bytes.toString('ascii', 0, 4))) {
-      return { speechIssue: 'Speech must return 24 kHz mono PCM for the selected voice.' };
-    }
-    samples = Int16Array.from({ length: bytes.length / 2 }, (_, index) => bytes.readInt16LE(index * 2));
-    if (!samples.some(sample => Math.abs(sample) > 64)) return { speechIssue: 'The speech service returned silent audio.' };
-  } catch (error) {
-    return { speechIssue: failure('Speech', error) };
-  }
+function openCodeHeaders(config) {
+  if (config.password !== undefined) return { Authorization: `Basic ${Buffer.from(`${config.username}:${config.password}`).toString('base64')}` };
+  return config.token ? { Authorization: `Bearer ${config.token}` } : {};
+}
 
-  const audio = Buffer.from(waveFile(samples, playbackRate)).toString('base64');
+async function renderSpeech(tts, voice, text, signal) {
+  const response = await speechRequest(tts, text, voice, deadline(25_000, signal));
+  const type = response.headers.get('Content-Type') ?? '';
+  const bytes = await readBytes(response, maxAudioBytes);
+  if (/json|text|wav|mpeg/i.test(type) || bytes.length < playbackRate / 5 || bytes.length % 2 ||
+      ['RIFF', 'OggS', 'fLaC'].includes(bytes.toString('ascii', 0, 4))) {
+    return { speechIssue: 'Speech must return 24 kHz mono PCM for the selected voice.' };
+  }
+  const samples = Int16Array.from({ length: bytes.length / 2 }, (_, index) => bytes.readInt16LE(index * 2));
+  if (!samples.some(sample => Math.abs(sample) > 64)) return { speechIssue: 'The speech service returned silent audio.' };
+  return { samples, audio: Buffer.from(waveFile(samples, playbackRate)).toString('base64') };
+}
+
+async function hear(stt, samples, signal) {
+  const result = await readJson(await transcriptionRequest(stt, samples, inputRate, deadline(25_000, signal)));
+  return typeof result?.text === 'string' ? result.text.trim().slice(0, 300) : '';
+}
+
+async function checkSpeech({ stt, tts, voice }, signal) {
+  const result = await renderSpeech(tts, voice, previewText, signal).catch(error => ({ speechIssue: failure('Speech', error) }));
+  if (!result.samples) return result;
+  const { samples, audio } = result;
   // Resample the fixed preview to the same WAV format that conversation input uses.
   const ratio = playbackRate / inputRate;
   const input = Int16Array.from({ length: Math.floor(samples.length / ratio) }, (_, index) => {
@@ -111,16 +119,52 @@ async function checkSpeech({ stt, tts, voice }, signal) {
     return samples[left] + (samples[left + 1] - samples[left]) * (position - left);
   });
   try {
-    const result = await readJson(await transcriptionRequest(stt, input, inputRate, deadline(25_000, signal)));
-    return typeof result?.text === 'string' && result.text.trim()
-      ? { audio, transcript: result.text.trim().slice(0, 300) }
-      : { audio, transcriptionIssue: 'Transcription returned no text for the voice sample.' };
+    const transcript = await hear(stt, input, signal);
+    return transcript ? { audio, transcript } : { audio, transcriptionIssue: 'Transcription returned no text for the voice sample.' };
   } catch (error) {
     return { audio, transcriptionIssue: failure('Transcription', error) };
   }
 }
 
+async function spokenExchange({ stt, tts, voice, utterance, opencode, model }, signal) {
+  if (!opencode) return { openCodeIssue: 'Connect OpenCode before trying the microphone.' };
+  if (typeof utterance !== 'string' || utterance.length > Math.ceil(maxUtteranceBytes / 3) * 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(utterance)) {
+    return { transcriptionIssue: 'Record a short phrase and try again.' };
+  }
+  const pcm = Buffer.from(utterance, 'base64');
+  if (pcm.length % 2 || pcm.length < inputRate / 5 || pcm.length > maxUtteranceBytes) {
+    return { transcriptionIssue: 'Record a short phrase and try again.' };
+  }
+  let transcript;
+  try {
+    const samples = Int16Array.from({ length: pcm.length / 2 }, (_, index) => pcm.readInt16LE(index * 2));
+    transcript = samples.some(sample => Math.abs(sample) > 64) ? await hear(stt, samples, signal) : '';
+    if (!transcript) return { transcriptionIssue: 'No speech was heard. Check your microphone and try again.' };
+  } catch (error) {
+    return { transcriptionIssue: failure('Transcription', error) };
+  }
+  let reply;
+  try {
+    const data = await readJson(await fetch(`${opencode.url.replace(/\/+$/, '')}/api/experimental/generate/text`, {
+      method: 'POST', headers: { ...openCodeHeaders(opencode), 'Content-Type': 'application/json' }, redirect: 'error',
+      signal: deadline(25_000, signal), body: JSON.stringify({ model,
+        prompt: `This is a microphone test. Reply naturally in one brief spoken sentence, at most 15 words. The person said: ${JSON.stringify(transcript)}` })
+    }));
+    reply = data?.data?.text?.trim().split(/\s+/).slice(0, 20).join(' ').slice(0, 180);
+    if (!reply) return { transcript, openCodeIssue: 'OpenCode did not return a reply. Check its default model and try again.' };
+  } catch (error) {
+    return { transcript, openCodeIssue: failure('OpenCode', error) };
+  }
+  try {
+    const { audio, speechIssue } = await renderSpeech(tts, voice, reply, signal);
+    return { audio, speechIssue, transcript, reply };
+  } catch (error) {
+    return { transcript, reply, speechIssue: failure('Speech', error) };
+  }
+}
+
 export async function setupPreview(input, signal) {
+  if (input.utterance !== undefined) return spokenExchange(input, signal);
   const [openCodeIssue, speech] = await Promise.all([
     input.opencode ? checkOpenCode(input.opencode, signal) : undefined,
     checkSpeech(input, signal)

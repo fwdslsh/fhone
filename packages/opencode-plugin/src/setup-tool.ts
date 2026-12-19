@@ -13,7 +13,7 @@ const instanceId = z.uuid();
 const model = agentModelSchema.optional();
 export const setupInput = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('catalog'), instanceId, target: z.enum(['stt', 'tts', 'voices']), endpoint }),
-  z.strictObject({ action: z.literal('preview'), instanceId, connection, model }),
+  z.strictObject({ action: z.literal('preview'), instanceId, connection, model, utterance: z.string().max(341_336).optional() }),
   z.strictObject({ action: z.literal('finish'), instanceId, connection: connection.optional(), verification: z.uuid().optional(), model })
 ]);
 
@@ -56,7 +56,7 @@ export function createSetup(host: SetupHost) {
       }
       if (setup !== 'configure') return { issue: 'This profile already has voice settings. Open fhone to use them.' };
       if (input.action === 'catalog') return setupCatalog(input);
-      const result = await setupPreview({ ...input.connection, opencode: openCode }, signal);
+      const result = await setupPreview({ ...input.connection, opencode: openCode, model: input.model, utterance: input.utterance }, signal);
       signal.throwIfAborted();
       if (result.openCodeIssue || result.speechIssue || result.transcriptionIssue || !result.audio || !result.transcript) return result;
       const verification = crypto.randomUUID();

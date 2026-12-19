@@ -33,7 +33,8 @@ label span, legend span { color: var(--muted); font-weight: 400; }
 #connect { border: 0; padding: 3px 0; }
 input, select, button { border-radius: 6px; font: inherit; }
 input:not([type=radio], [type=checkbox]), select { min-width: 0; padding: 8px 10px; border: 1px solid var(--border); background: #202d24; color: inherit; }
-input[type=checkbox] { accent-color: var(--accent); }
+input:is([type=checkbox], [type=radio]) { accent-color: var(--accent); }
+#spoken-test button { justify-self: start; }
 #widget-options { margin-top: 10px; }
 #widget-options button { justify-self: start; }
 #phone-settings { border: 0; padding: 0; }

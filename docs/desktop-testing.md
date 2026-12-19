@@ -2,7 +2,7 @@
 
 ## Try the OpenCode setup handoff on Linux
 
-With the Linux x64 AppImage and plugin archive built, run `./tests/test-local-setup.sh` from a desktop terminal. It opens setup from a real OpenCode tool call using an isolated test profile. On **Choose your voice services**, enter the fixture values printed in your terminal, then select **Continue → Test and preview → Finish**. Quit fhone or press Ctrl+C to discard the test instance. Add `--check` to run the automated version in a virtual display.
+With the Linux x64 AppImage and plugin archive built, run `./tests/test-local-setup.sh` from a desktop terminal. It opens setup from a real OpenCode tool call using an isolated test profile. On **Choose your voice services**, select **Use my own speech services** and enter the fixture values printed in your terminal. Select **Continue → Test and preview → Finish**. Quit fhone or press Ctrl+C to discard the test instance. Add `--check` to run the automated version in a virtual display.
 
 ## Test macOS and Windows
 
@@ -36,3 +36,9 @@ Use a test OpenCode instance and speech endpoints. Local OpenCode setup restarts
 4. [ ] With a private HTTPS proxy, enable [experimental phone access](desktop-phone-access.md). Pair and speak from the phone. Turn off phone access and confirm the phone disconnects while desktop voice still works.
 
 On Linux, build the plugin and OpenCode runtime as described in [desktop clients](clients.md), install Playwright Chromium with `bunx playwright install chromium`, then run `xvfb-run -a bun tests/managed-desktop-smoke.ts` with `openssl` available. The test uses an isolated profile and local HTTPS, model, and speech fixtures.
+
+## Test local speech on first run
+
+1. [ ] With a test OpenCode 2 service already signed in, launch a fresh fhone profile. Select **Use your OpenCode** and keep **On this computer** under **Speech**.
+2. [ ] Select **Continue → Try speaking**. After the download, allow microphone access, record a short phrase, and select **Send recording**. Check the transcript and listen for the reply before pairing.
+3. [ ] Select **Finish**, pair if prompted, and start a conversation. Quit and reopen fhone. Verify that the same profile still speaks without another model download.

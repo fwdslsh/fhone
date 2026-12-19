@@ -140,10 +140,11 @@ try {
   expect((await fetch(new URL('/api/info', first.url))).status).toBe(401);
   await keyChoice.selectOption({ label: 'Use saved OpenAI key (OpenCode 1)' });
   await expect(setup.getByLabel('OpenAI API key')).toBeHidden();
+  await setup.getByRole('radio', { name: 'Use my own speech services' }).check();
   await expect(setup.getByLabel('Speech service base URL')).toBeVisible();
   expect(await setup.locator('body').innerHTML()).not.toContain(externalKey);
   await keyChoice.selectOption({ label: 'Enter an API key' });
-  await expect(setup.getByLabel('OpenCode Console API key')).toBeVisible();
+  await expect(setup.getByLabel('OpenAI API key')).toBeVisible();
   await keyChoice.selectOption({ label: 'Use saved OpenAI key (OpenCode 1)' });
   await setup.getByLabel('Use a separate playback service').check();
   await setup.getByLabel('Transcription base URL').fill(provider.url.origin);
