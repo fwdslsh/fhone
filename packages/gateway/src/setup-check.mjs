@@ -51,6 +51,7 @@ export async function setupCatalog({ target, endpoint }) {
     }));
     const entries = data?.data ?? data?.voices ?? data;
     const confirmed = new Set();
+    const labels = new Map();
     const task = target === 'stt' ? 'automatic-speech-recognition' : 'text-to-speech';
     const values = (Array.isArray(entries) ? entries : []).flatMap(entry => {
       if ((target === 'stt' && entry?.task === 'text-to-speech') ||
@@ -58,11 +59,15 @@ export async function setupCatalog({ target, endpoint }) {
       const id = typeof entry === 'string' ? entry : entry?.id ?? (target === 'voices' && (entry?.voice_id ?? entry?.name));
       if (typeof id !== 'string' || !id.trim() || id.length > 256) return [];
       if (target === 'voices' || entry?.task === task) confirmed.add(id);
+      if (target === 'voices' && typeof entry?.name === 'string' && entry.name !== id && entry.name.trim() && entry.name.length <= 120) {
+        labels.set(id, entry.name);
+      }
       return [id];
     });
     const choices = [...new Set(values)].slice(0, 150);
     const recommended = choices.length === 1 && confirmed.has(choices[0]) ? choices[0] : undefined;
     return { choices, ...(recommended ? { recommended } : {}),
+      ...(labels.size ? { voiceLabels: Object.fromEntries(choices.filter(id => labels.has(id)).map(id => [id, labels.get(id)])) } : {}),
       ...(target === 'voices' && data?.allow_custom_voices === false ? { allowCustomVoices: false } : {}) };
   } catch (error) {
     if ([404, 405, 501].includes(error?.status)) return { choices: [] };

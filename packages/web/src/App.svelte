@@ -82,6 +82,9 @@
   let speechModels = $state<SpeechCatalog>();
   let voiceOptions = $derived(speechModels?.voices[editSpeech] ?? editProvider?.voices ?? []);
   let fixedVoices = $derived(speechModels?.allowCustomVoices === false && editSpeech === editProvider?.defaults?.speechModel);
+  let voiceSampleUrl = $state('');
+  let voiceSampleBusy = $state(false);
+  let voiceSamplePlayer = $state<HTMLAudioElement>();
   let discardingAudio = false;
   let pageError = $state('');
   let settingsNotice = $state('');
@@ -337,6 +340,7 @@
 
   function go(next: View) {
     if (next === view) return;
+    clearVoiceSample();
     view = next;
     if (next === 'settings') {
       prepareEdit(profileId);
@@ -347,6 +351,7 @@
     });
   }
   function showSettingsPage(page: SettingsPage) {
+    if (page !== settingsPage) clearVoiceSample();
     settingsPage = page;
     settingsScroll?.scrollTo({ top: 0 });
   }
@@ -355,6 +360,7 @@
     showSettingsPage(routeInstance ? 'audio' : 'opencode');
   }
   function prepareEdit(id: string) {
+    clearVoiceSample();
     editId = id;
     addingInstance = false;
     addingSpeech = false;
@@ -364,7 +370,45 @@
     voiceInput = profile?.voice.voice === 'default' ? '' : profile?.voice.voice ?? '';
   }
   function changeVoice(value: string) {
+    clearVoiceSample();
     voiceInput = value;
+  }
+  function clearVoiceSample() {
+    if (!voiceSampleUrl) return;
+    voiceSamplePlayer?.pause();
+    URL.revokeObjectURL(voiceSampleUrl);
+    voiceSampleUrl = '';
+  }
+  async function sampleProfileVoice(importing: boolean) {
+    const local = window.fhoneLocalVoice;
+    if (!local || !fixedVoices || voiceSampleBusy) return;
+    const profile = edit;
+    const previousVoice = voiceInput;
+    clearVoiceSample();
+    pageError = '';
+    voiceSampleBusy = true;
+    try {
+      const id = voiceOptions.includes(voiceInput) ? voiceInput : editProvider?.voices[0] ?? 'default';
+      const result = await (importing ? local.choose() : local.preview(id));
+      if (edit !== profile || voiceInput !== previousVoice || view !== 'settings' || settingsPage !== 'profile') return;
+      if (result.voice && speechModels) {
+        const { id, label } = result.voice;
+        speechModels = { ...speechModels, voices: { ...speechModels.voices, [editSpeech]: [...voiceOptions, id] },
+          voiceLabels: { ...speechModels.voiceLabels, [id]: label } };
+        changeVoice(id);
+      }
+      if (result.audio) {
+        const bytes = Uint8Array.from(atob(result.audio), (byte) => byte.charCodeAt(0));
+        voiceSampleUrl = URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }));
+        await tick();
+        await voiceSamplePlayer?.play().catch(() => {});
+      }
+      if (result.issue) pageError = result.issue;
+    } catch (error) {
+      showError(error);
+    } finally {
+      voiceSampleBusy = false;
+    }
   }
   function profileDraft(profile: Profile): Profile {
     return { ...profile, voice: { ...profile.voice, voice: voiceInput.trim() || 'default' } };
@@ -1129,9 +1173,18 @@
                         {:else}
                           <label class="field-label profile-voice">Voice
                             <Picker label="Voice" value={voiceOptions.includes(voiceInput) ? voiceInput : 'default'}
-                              options={[{ value: 'default', label: 'Provider default' }, ...voiceOptions.filter((name) => name !== 'default').map((value) => ({ value }))]}
+                              options={[{ value: 'default', label: 'Provider default' }, ...voiceOptions.filter((name) => name !== 'default')
+                                .map((value) => ({ value, label: speechModels?.voiceLabels?.[value] }))]}
                               onChange={changeVoice} />
                           </label>
+                        {/if}
+                        {#if fixedVoices && window.fhoneLocalVoice}
+                          <div class="button-row">
+                            <button class="secondary small" type="button" disabled={voiceSampleBusy} onclick={() => sampleProfileVoice(true)}>Import voice</button>
+                            <button class="secondary small" type="button" disabled={voiceSampleBusy} onclick={() => sampleProfileVoice(false)}>Play sample</button>
+                          </div>
+                          {#if voiceSampleBusy}<p class="field-help" role="status">Preparing your voice sample…</p>{/if}
+                          {#if voiceSampleUrl}<audio bind:this={voiceSamplePlayer} src={voiceSampleUrl} controls aria-label="Local voice sample"></audio>{/if}
                         {/if}
                         <label class="field-label">Persona prompt<textarea bind:value={edit.persona.style} maxlength="2000" rows="2"></textarea></label>
                         <div class="profile-basics">

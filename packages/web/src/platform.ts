@@ -21,10 +21,12 @@ interface Bridge {
   themeChanged: Signal<[]>;
   activate: Signal<[boolean]>;
 }
+interface LocalVoiceResult { voice?: { id: string; label: string }; audio?: string; issue?: string }
 declare global {
   interface Window {
     qt?: { webChannelTransport?: unknown };
     QWebChannel?: new (transport: unknown, ready: (channel: { objects: { assistant: Bridge } }) => void) => unknown;
+    fhoneLocalVoice?: { choose(): Promise<LocalVoiceResult>; preview(id: string): Promise<LocalVoiceResult> };
   }
 }
 

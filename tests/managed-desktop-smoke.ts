@@ -1,12 +1,12 @@
-import { _electron, chromium, expect, type Browser, type ElectronApplication, type Page } from '@playwright/test';
+import { _electron, chromium, expect, type Browser, type ElectronApplication, type Locator, type Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { createHash, X509Certificate } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { request as proxyRequest } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, extname, join, resolve } from 'node:path';
 
 const temporary = await mkdtemp(join(tmpdir(), 'fhone-managed-desktop-'));
 const appData = join(temporary, 'fhone');
@@ -17,6 +17,7 @@ const key = 'local-fixture-key';
 const playbackKey = 'fixture-playback-key';
 const externalKey = 'saved-fixture-key';
 const localModels = process.env.FHONE_TEST_SPEECH_MODELS;
+const voiceSample = localModels && process.env.FHONE_TEST_VOICE_SAMPLE;
 const moonshine = 'sherpa-onnx-moonshine-tiny-en-quantized-2026-02-27';
 const reply = 'The dedicated assistant is working.';
 const speech: string[] = [];
@@ -131,6 +132,12 @@ function trackPlayback(page: Page) {
   return () => chunks;
 }
 
+async function expectPlayable(player: Locator, message: string) {
+  await expect.poll(() => player.evaluate((audio: HTMLAudioElement) => ({
+    playable: audio.readyState > 1, error: audio.error?.message, networkState: audio.networkState, hasSource: Boolean(audio.src)
+  })), { message, timeout: 30_000 }).toMatchObject({ playable: true });
+}
+
 try {
   if (localModels) {
     const directory = join(appData, 'speech');
@@ -170,6 +177,17 @@ try {
   await mkdir(join(temporary, 'external-data', 'opencode'), { recursive: true });
   await writeFile(externalAuth, externalContents, { mode: 0o600 });
   const setup = await launch();
+  let initialVoice = 'javert';
+  let secondVoice = 'alba';
+  if (voiceSample) {
+    const broken = join(temporary, 'invalid.wav');
+    const copy = join(temporary, 'Second recording.wav');
+    await writeFile(broken, 'Not a WAV.');
+    await copyFile(voiceSample, copy);
+    await application!.evaluate(({ dialog }, files) => {
+      dialog.showOpenDialog = async () => ({ canceled: !files.length, filePaths: files.splice(0, 1) });
+    }, [broken, resolve(voiceSample), copy]);
+  }
   const nextStep = setup.getByRole('button', { name: 'Continue', exact: true });
   const startSetup = startLocal(setup);
   const keyChoice = setup.getByLabel('Chat model source');
@@ -249,17 +267,27 @@ try {
     await back.click();
     await keyChoice.selectOption('default');
     await setup.getByRole('radio', { name: 'On this computer' }).check();
-    const localVoice = setup.getByLabel('Built-in voice', { exact: true });
-    const sample = setup.getByLabel('Built-in voice sample');
+    const localVoice = setup.getByLabel('Local voice', { exact: true });
+    const sample = setup.getByLabel('Local voice sample');
     const promptsBeforeSample = setupPrompts;
     await expect(localVoice).toHaveValue('loona');
     await localVoice.selectOption('marius');
     await setup.getByRole('button', { name: 'Play sample' }).click();
-    await expect.poll(() => sample.evaluate((audio: HTMLAudioElement) => audio.readyState), { timeout: 30_000 }).toBeGreaterThan(1);
+    await expectPlayable(sample, 'Preview the built-in voice during setup');
     await localVoice.selectOption('javert');
     await expect(sample).toBeHidden();
-    await setup.getByRole('button', { name: 'Play sample' }).click();
-    await expect.poll(() => sample.evaluate((audio: HTMLAudioElement) => audio.readyState), { timeout: 30_000 }).toBeGreaterThan(1);
+    if (voiceSample) {
+      const importButton = setup.getByRole('button', { name: 'Import voice' });
+      await importButton.click();
+      await expect(setup.getByRole('alert')).toContainText('Choose an uncompressed PCM or floating-point WAV');
+      await expect(localVoice).toHaveValue('javert');
+      await importButton.click();
+      await expect(localVoice.locator('option:checked')).toHaveText(basename(voiceSample, extname(voiceSample)));
+      initialVoice = await localVoice.inputValue();
+      expect(initialVoice).toMatch(/^imported-/);
+      expect(await readFile(join(appData, 'speech', 'imported-voices', initialVoice, 'reference.wav'))).toEqual(await readFile(voiceSample));
+    } else await setup.getByRole('button', { name: 'Play sample' }).click();
+    await expectPlayable(sample, 'Preview the selected voice during setup');
     expect(setupPrompts).toBe(promptsBeforeSample);
     await nextStep.click();
     await setup.getByRole('button', { name: 'Try speaking' }).click();
@@ -287,17 +315,25 @@ try {
     await voice.getByRole('button', { name: 'Settings', exact: true }).click();
     await voice.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Profile' }).click();
     const picker = voice.getByRole('combobox', { name: 'Voice', exact: true });
-    await expect(picker).toHaveValue('javert');
-    await expect(picker.locator('option')).toHaveText(['Provider default', 'javert', 'loona', 'alba', 'marius']);
-    await picker.selectOption('alba');
-    await voice.getByLabel('Name', { exact: true }).fill('Alba profile');
+    await expect(picker).toHaveValue(initialVoice);
+    for (const label of ['Loona', 'Alba', 'Javert', 'Marius']) await expect(picker.getByRole('option', { name: label, exact: true })).toHaveCount(1);
+    if (voiceSample) {
+      await voice.getByRole('button', { name: 'Import voice' }).click();
+      await expect(picker.locator('option:checked')).toHaveText('Second recording');
+      const player = voice.getByLabel('Local voice sample');
+      await expectPlayable(player, 'Preview the imported voice in profile settings');
+      secondVoice = await picker.inputValue();
+      expect(secondVoice).toMatch(/^imported-/);
+      expect(secondVoice).not.toBe(initialVoice);
+    } else await picker.selectOption(secondVoice);
+    await voice.getByLabel('Name', { exact: true }).fill('Second voice profile');
     await voice.getByRole('button', { name: 'Save as new' }).click();
     await expect(voice.getByText('Profile saved.', { exact: true })).toBeVisible();
     const profiles = voice.getByRole('combobox', { name: 'Active profile' });
     await profiles.selectOption('default');
-    await expect(picker).toHaveValue('javert');
-    await profiles.selectOption({ label: 'Alba profile' });
-    await expect(picker).toHaveValue('alba');
+    await expect(picker).toHaveValue(initialVoice);
+    await profiles.selectOption({ label: 'Second voice profile' });
+    await expect(picker).toHaveValue(secondVoice);
     await voice.getByRole('button', { name: 'Back to voice' }).click();
   }
   await voice.getByRole('button', { name: 'Start conversation' }).click();
@@ -322,6 +358,7 @@ try {
   const phonePlayback = trackPlayback(handset);
   await handset.goto(`${invite.url}/#pair=${invite.code}`);
   await handset.getByRole('button', { name: 'Pair device' }).click();
+  expect(await handset.evaluate(() => 'fhoneLocalVoice' in window)).toBe(false);
   await handset.getByRole('button', { name: 'Start conversation' }).click();
   await expect(handset.getByText('Mic live', { exact: true })).toBeVisible();
   if (localModels) await handset.getByRole('button', { name: 'Mute microphone' }).click();
@@ -339,6 +376,15 @@ try {
   await expect(reopened.getByRole('button', { name: 'Start conversation' })).toBeEnabled({ timeout: 30_000 });
   expect(new URL(reopened.url()).origin).toBe(origin);
   expect(await reopened.evaluate(() => localStorage.getItem('assistant.device-token'))).toBe(token);
+  if (voiceSample) {
+    await reopened.getByRole('button', { name: 'Settings', exact: true }).click();
+    await reopened.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Profile' }).click();
+    await expect(reopened.getByRole('combobox', { name: 'Voice', exact: true })).toHaveValue(secondVoice);
+    await reopened.getByRole('button', { name: 'Play sample' }).click();
+    const player = reopened.getByLabel('Local voice sample');
+    await expectPlayable(player, 'Preview the saved voice after restart');
+    await reopened.getByRole('button', { name: 'Back to voice' }).click();
+  }
   await handset.reload();
   await expect(handset.getByRole('button', { name: 'Start conversation' })).toBeEnabled();
   const restarted = await service();

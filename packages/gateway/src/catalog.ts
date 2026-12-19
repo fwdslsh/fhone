@@ -82,7 +82,7 @@ export async function speechCatalog(config: ModularConfig): Promise<SpeechCatalo
     return request;
   }
 
-  const [transcription, speech, { choices: voices, allowCustomVoices }] = await Promise.all([
+  const [transcription, speech, { choices: voices, allowCustomVoices, voiceLabels }] = await Promise.all([
     ids(config.stt), ids(config.tts), setupCatalog({ target: 'voices', endpoint: config.tts })
   ]);
   const choices = (endpoint: Endpoint, values: string[], accepts: (model: string) => boolean) =>
@@ -91,6 +91,7 @@ export async function speechCatalog(config: ModularConfig): Promise<SpeechCatalo
     transcription: choices(config.stt, transcription, (model) => /whisper|transcri|\bstt\b/i.test(model)),
     speech: choices(config.tts, speech, (model) => /kokoro|speech|\btts\b/i.test(model)),
     ...(allowCustomVoices === false && voices.length ? { allowCustomVoices } : {}),
+    ...(voiceLabels ? { voiceLabels } : {}),
     voices: {
       ...config.voicesByModel,
       [config.tts.model]: [...new Set([...(config.voicesByModel?.[config.tts.model] ?? config.voices), ...voices])]

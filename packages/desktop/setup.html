@@ -103,12 +103,13 @@
             <label><input type="radio" name="speech" value="local"> On this computer</label>
             <p>English speech. One-time download of about 128 MB. Microphone audio stays on this computer. OpenCode receives the transcript.</p>
             <div id="local-voice-options" class="fields" hidden>
-              <label for="local-voice">Built-in voice</label>
+              <label for="local-voice">Local voice</label>
               <div class="choice">
                 <select id="local-voice"></select>
                 <button id="play-voice" class="secondary" type="button">Play sample</button>
               </div>
-              <audio id="voice-sample" controls aria-label="Built-in voice sample" hidden></audio>
+              <button id="import-voice" class="secondary" type="button">Import voice</button>
+              <audio id="voice-sample" controls aria-label="Local voice sample" hidden></audio>
             </div>
             <label id="console-speech-option"><input type="radio" name="speech" value="console"> OpenCode Console speech</label>
             <label><input type="radio" name="speech" value="custom"> Use my own speech services</label>

@@ -1,12 +1,13 @@
 import { execFile } from 'node:child_process';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
-import { access, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { join } from 'node:path';
+import { basename, extname, join } from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
+import { decodeVoiceSample, readVoiceSample } from './voice-sample.mjs';
 
 const exec = promisify(execFile);
 const host = '127.0.0.1';
@@ -24,6 +25,7 @@ export const localVoices = [
   { id: 'marius', label: 'Marius' }
 ];
 const defaultVoice = localVoices[0].id;
+const importedVoice = /^imported-[a-f0-9-]{36}$/;
 
 async function downloadModel(directory, asset, progress) {
   const installed = join(directory, asset.name);
@@ -88,6 +90,38 @@ export class LocalSpeech {
   constructor(directory) {
     this.directory = directory;
     this.settings = join(directory, 'connection.json');
+    this.voiceDirectory = join(directory, 'imported-voices');
+  }
+
+  get active() { return Boolean(this.#server?.listening); }
+
+  async voices() {
+    const entries = await readdir(this.voiceDirectory).catch(error => {
+      if (error.code !== 'ENOENT') throw error;
+      return [];
+    });
+    const voices = await Promise.all(entries.filter(id => importedVoice.test(id)).map(async id => {
+      const label = await readFile(join(this.voiceDirectory, id, 'name'), 'utf8').catch(() => '');
+      return { id, label };
+    }));
+    return [...localVoices, ...voices.filter(voice => voice.label).sort((a, b) => a.label.localeCompare(b.label))];
+  }
+
+  async importVoice(file) {
+    const bytes = await readVoiceSample(file);
+    decodeVoiceSample(bytes);
+    const label = basename(file, extname(file)).trim().slice(0, 80) || 'Imported voice';
+    const id = `imported-${randomUUID()}`;
+    await mkdir(this.voiceDirectory, { recursive: true, mode: 0o700 });
+    const stage = await mkdtemp(join(this.voiceDirectory, '.import-'));
+    try {
+      await writeFile(join(stage, 'reference.wav'), bytes, { mode: 0o600 });
+      await writeFile(join(stage, 'name'), label, { mode: 0o600 });
+      await rename(stage, join(this.voiceDirectory, id));
+      return { id, label };
+    } finally {
+      await rm(stage, { recursive: true, force: true });
+    }
   }
 
   async restore() {
@@ -102,7 +136,7 @@ export class LocalSpeech {
   }
 
   async connection(voice = defaultVoice, progress) {
-    if (!localVoices.some(({ id }) => id === voice)) throw new Error('Choose a built-in voice.');
+    if (!(await this.voices()).some(({ id }) => id === voice)) throw new Error('Choose a local voice.');
     return { ...await this.prepare(progress), voice };
   }
 
@@ -154,9 +188,15 @@ export class LocalSpeech {
       if (route === '/v1/models') return send(200, JSON.stringify({ data: [
         { id: 'moonshine', task: 'automatic-speech-recognition' }, { id: 'pocket', task: 'text-to-speech' }
       ] }));
-      if (route === '/v1/audio/voices') return send(200, JSON.stringify({
-        voices: localVoices.map(({ id }) => id), allow_custom_voices: false
-      }));
+      if (route === '/v1/audio/voices') {
+        try {
+          return send(200, JSON.stringify({
+            voices: (await this.voices()).map(({ id, label }) => ({ id, name: label })), allow_custom_voices: false
+          }));
+        } catch {
+          return send(500);
+        }
+      }
     }
     if (request.method !== 'POST' || !['/v1/audio/transcriptions', '/v1/audio/speech'].includes(route)) return send(404);
     if (this.#pending >= 6) return send(503);
@@ -226,10 +266,12 @@ export class LocalSpeech {
     const references = new Map();
     const synthesize = async (text, voice, write) => {
       // Older profiles could save any voice ID while local speech always used Loona.
-      const id = localVoices.find((entry) => entry.id === voice)?.id ?? defaultVoice;
+      const isImported = typeof voice === 'string' && importedVoice.test(voice);
+      const id = isImported || localVoices.some((entry) => entry.id === voice) ? voice : defaultVoice;
       if (!references.has(id)) {
-        const reference = id === defaultVoice ? sherpa.readWave(model(1, 'test_wavs/loona.wav'), false)
-          : waveform(await readFile(new URL(`voices/${id}.wav`, import.meta.url)));
+        const reference = isImported ? decodeVoiceSample(await readVoiceSample(join(this.voiceDirectory, id, 'reference.wav')))
+          : id === defaultVoice ? sherpa.readWave(model(1, 'test_wavs/loona.wav'), false)
+            : waveform(await readFile(new URL(`voices/${id}.wav`, import.meta.url)));
         if (!reference?.samples?.length) throw new Error('Could not load the built-in voice.');
         references.set(id, reference);
       }

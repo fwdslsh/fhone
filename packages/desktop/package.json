@@ -57,10 +57,12 @@
       "opencode-credentials.mjs",
       "managed-opencode.mjs",
       "local-speech.mjs",
+      "voice-sample.mjs",
       "setup.html",
       "setup.css",
       "setup.js",
       "setup-preload.cjs",
+      "assistant-preload.cjs",
       "assets/",
       "voices/*.wav"
     ],

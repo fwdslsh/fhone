@@ -4,7 +4,7 @@ import type { AgentModel } from '@assistant/protocol';
 export function setupCatalog(input: {
   target: 'stt' | 'tts' | 'voices';
   endpoint: Omit<Endpoint, 'model'> & { model?: string };
-}): Promise<{ choices: string[]; recommended?: string; allowCustomVoices?: boolean; issue?: string }>;
+}): Promise<{ choices: string[]; recommended?: string; allowCustomVoices?: boolean; voiceLabels?: Record<string, string>; issue?: string }>;
 
 export function setupVoicePreview(input: { tts: Endpoint; voice: string }, signal?: AbortSignal): Promise<{ audio?: string; issue?: string }>;
 

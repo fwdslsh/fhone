@@ -448,14 +448,21 @@ for (const button of catalogButtons) {
 item('widget').addEventListener('click', () => {
   void run(window.gatewaySetup.installWidget, 'Installing the Plasma widget…', 'Widget installed. Add fhone from Plasma’s widget picker.');
 });
-item('play-voice').addEventListener('click', () => {
+function sampleLocalVoice(action, status) {
   clearAudio('voice-sample');
   void run(async () => {
-    const result = await window.gatewaySetup.check({ mode, action: 'voice-preview', input: { voice: item('local-voice').value } });
-    if (result.issue) return result.issue;
-    playAudio('voice-sample', result.audio);
-  }, 'Preparing your voice sample…');
-});
+    const picker = item('local-voice');
+    const result = await window.gatewaySetup.check({ mode, action, input: { voice: picker.value } });
+    if (result.voice) {
+      picker.add(new Option(result.voice.label, result.voice.id, false, true));
+      resetTest();
+    }
+    if (result.audio) playAudio('voice-sample', result.audio);
+    return result.issue;
+  }, status);
+}
+item('play-voice').addEventListener('click', () => sampleLocalVoice('voice-preview', 'Preparing your voice sample…'));
+item('import-voice').addEventListener('click', () => sampleLocalVoice('voice-import', 'Importing a WAV on this computer…'));
 
 async function preview(utterance) {
   const result = await window.gatewaySetup.check({ mode, action: 'preview', input: { ...draft(mode), utterance } });

@@ -313,6 +313,7 @@ svg { flex: none; }
 }
 .field-label { display: grid; gap: 5px; min-width: 0; color: var(--muted-ink); font-size: 13px; font-weight: 610; }
 .field-help { color: var(--muted-ink); font-size: 13px; }
+.settings-section audio { width: 100%; max-width: 22rem; }
 .colors { gap: 13px; }
 .settings-actions { gap: 6px; padding: 6px 9px; flex: none; border-top: 1px solid var(--border); }
 .profile-basics { display: grid; grid-template-columns: minmax(0,2fr) minmax(0,1fr); gap: 10px; }

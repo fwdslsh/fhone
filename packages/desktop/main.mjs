@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { gatewayInvitation, gatewayOrigin, matchesOrigin, phoneGatewayOrigin, readSettings, writeSettings } from './settings.mjs';
 import { enrollDesktop, localOpenCode, openCodeSetup, setupLink, speechConnection } from './opencode-setup.mjs';
 import { ManagedOpenCode, managedSpeech } from './managed-opencode.mjs';
-import { LocalSpeech, localVoices } from './local-speech.mjs';
+import { LocalSpeech } from './local-speech.mjs';
 
 const isMac = process.platform === 'darwin';
 const setupFile = fileURLToPath(new URL('./setup.html', import.meta.url));
@@ -181,6 +181,10 @@ function startDedicated() {
   return dedicated.start(settings.managed ? settings.phoneOrigin : undefined);
 }
 
+function localVoiceAccess(origin) {
+  return Boolean(origin && localSpeech?.active && ['127.0.0.1', '[::1]', 'localhost'].includes(new URL(origin).hostname));
+}
+
 function openAssistant(pairingLink, enrollmentCode) {
   if (!settings.origin) {
     openSetup(settings.issue);
@@ -217,6 +221,7 @@ function openAssistant(pairingLink, enrollmentCode) {
     alwaysOnTop: keepOnTop,
     webPreferences: {
       partition,
+      ...(localVoiceAccess(origin) ? { preload: fileURLToPath(new URL('./assistant-preload.cjs', import.meta.url)) } : {}),
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
@@ -353,10 +358,10 @@ async function start() {
     }
   });
 
-  ipcMain.handle('gateway:read', (event) => {
+  ipcMain.handle('gateway:read', async (event) => {
     ensureSetupSender(event);
     return { origin: settings.origin, managed: settings.managed, phoneOrigin: settings.phoneOrigin, issue: setupIssue || settings.issue,
-      handoff: Boolean(setupInstance), kde: process.platform === 'linux', localVoices };
+      handoff: Boolean(setupInstance), kde: process.platform === 'linux', localVoices: await localSpeech.voices() };
   });
   ipcMain.handle('gateway:detect', async (event) => {
     ensureSetupSender(event);
@@ -368,6 +373,45 @@ async function start() {
   };
   const allowsLocalSpeech = (mode) => (mode === 'managed' && !setupInstance) ||
     (mode === 'opencode' && (setupConnection?.local === true || (!setupInstance && !setupConnection)));
+  const speechChecks = () => import(pathToFileURL(join(services.root, 'packages/gateway/src/setup-check.mjs')).href);
+  async function previewLocalVoice(voice, progress) {
+    const speech = await localSpeech.connection(voice === 'default' ? undefined : voice, progress);
+    const { setupVoicePreview } = await speechChecks();
+    return setupVoicePreview(speech);
+  }
+  async function chooseLocalVoice(window, progress) {
+    const { canceled, filePaths } = await dialog.showOpenDialog(window, {
+      title: 'Import voice', properties: ['openFile'], filters: [{ name: 'WAV audio', extensions: ['wav'] }]
+    });
+    if (canceled || window.isDestroyed()) return {};
+    const voice = await localSpeech.importVoice(filePaths[0]);
+    return { voice, ...await previewLocalVoice(voice.id, progress).catch(error => ({ issue: error.message })) };
+  }
+  let localVoiceBusy = false;
+  for (const [channel, action] of [['local-voice:choose', (window) => chooseLocalVoice(window)],
+    ['local-voice:preview', (_window, id) => previewLocalVoice(id)]]) {
+    ipcMain.handle(channel, async (event, id) => {
+      const window = assistant;
+      const origin = settings.origin;
+      if (!window?.isVisible() || event.sender !== window.webContents || event.senderFrame !== event.sender.mainFrame ||
+          !localVoiceAccess(origin) || event.senderFrame?.origin !== origin) {
+        return { issue: 'Open the desktop app on the computer running local speech to manage its voices.' };
+      }
+      if (setupBusy || localVoiceBusy) return { issue: 'Wait for the current voice operation to finish.' };
+      localVoiceBusy = true;
+      try {
+        const gateway = dedicated.origin === origin ? origin : (await openCodeSetup().catch(() => undefined))?.url;
+        if (!matchesOrigin(gateway, origin) || assistant !== window || event.senderFrame?.origin !== origin) {
+          return { issue: 'Open the desktop app on the computer running local speech to manage its voices.' };
+        }
+        return await action(window, id);
+      } catch (error) {
+        return { issue: error.message };
+      } finally {
+        localVoiceBusy = false;
+      }
+    });
+  }
   ipcMain.handle('gateway:local-speech', async (event, mode) => {
     ensureSetupSender(event);
     if (setupBusy || !allowsLocalSpeech(mode)) return 'Local speech is available for OpenCode on this computer.';
@@ -464,15 +508,14 @@ async function start() {
   }
   ipcMain.handle('gateway:check', async (event, { mode, action, input }) => {
     ensureSetupSender(event);
-    if (setupBusy) return { issue: 'Setup is already running.' };
+    if (setupBusy || localVoiceBusy) return { issue: 'A setup operation is already running.' };
     const window = setup;
     setupBusy = true;
     try {
-      if (action === 'voice-preview') {
+      if (action === 'voice-preview' || action === 'voice-import') {
         if (!allowsLocalSpeech(mode)) return { issue: 'Local speech needs an OpenCode server on this computer.' };
-        const speech = await localSpeech.connection(input?.voice, downloadProgress(window));
-        const { setupVoicePreview } = await import(pathToFileURL(join(services.root, 'packages/gateway/src/setup-check.mjs')).href);
-        return await setupVoicePreview(speech);
+        return action === 'voice-import' ? await chooseLocalVoice(window, downloadProgress(window))
+          : await previewLocalVoice(input?.voice, downloadProgress(window));
       }
       const managed = mode === 'managed' && !setupInstance;
       const connection = managed ? await startDedicated() : mode === setupConnection?.mode ? setupConnection?.connection : undefined;
@@ -506,7 +549,7 @@ async function start() {
             opencode = await localOpenCode().catch(() => undefined);
           }
           if (!opencode) return { issue: 'Could not reach the local OpenCode service. Open OpenCode and try again.' };
-          const { setupPreview } = await import(pathToFileURL(join(services.root, 'packages/gateway/src/setup-check.mjs')).href);
+          const { setupPreview } = await speechChecks();
           result = await setupPreview({ ...speech, opencode, utterance: input?.utterance });
           if (result.audio && result.transcript && !result.openCodeIssue && !result.transcriptionIssue && !result.speechIssue) {
             result.verification = crypto.randomUUID();

@@ -88,6 +88,7 @@ export interface ProjectAgents {
 }
 export interface SpeechCatalog {
   transcription: string[]; speech: string[]; voices: Record<string, string[]>; allowCustomVoices?: boolean;
+  voiceLabels?: Record<string, string>;
 }
 export const replySchema = z.union([
   z.enum(['yes', 'no', 'always']),

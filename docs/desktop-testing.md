@@ -37,6 +37,8 @@ Use a test OpenCode instance and speech endpoints. Local OpenCode setup restarts
 
 On Linux, follow [desktop clients](clients.md) to build the plugin and OpenCode runtime, and install Playwright Chromium with `bunx playwright install chromium`. With `openssl` available, run `xvfb-run -a bun tests/managed-desktop-smoke.ts`. Set `FHONE_TEST_ELECTRON` to the absolute path of the built AppImage to test the packaged launcher. On hosts without FUSE, also set `APPIMAGE_EXTRACT_AND_RUN=1`. The test uses an isolated profile and local HTTPS, model, and speech fixtures.
 
+To cover voice import, set `FHONE_TEST_SPEECH_MODELS` to an existing local speech model cache and `FHONE_TEST_VOICE_SAMPLE` to a WAV file. The test imports and previews the WAV, saves it on different profiles, and verifies it after restart.
+
 ## Test local speech on first run
 
 1. [ ] With a test OpenCode 2 service already signed in, launch a fresh fhone profile. Select **Use your OpenCode** and keep **On this computer** under **Speech**.
