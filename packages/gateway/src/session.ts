@@ -11,7 +11,7 @@ interface Active {
   id: string; device: string; profileId: string; profile: Profile; provider: ProviderInfo; voice?: VoiceSession;
   conversation?: AgentConversation; nativeSession?: OpenCodeSession; approvals: Approval[]; working: boolean;
   audio: boolean; muted: boolean; speaking: boolean; listening: boolean; playback: boolean; playbackThrough: number;
-  queuedPlayback: boolean;
+  queuedPlayback: boolean; lastActivityAt: number;
   utteranceId?: string;
   transferring?: boolean;
   timer?: ReturnType<typeof setTimeout>; turns: string[]; notices: string[]; announcedApprovals: Set<string>;
@@ -149,7 +149,8 @@ export class Sessions {
     const active: Active = {
       id, device, profileId, profile, nativeSession, approvals: [], working: false, provider: { ...capabilities, id: adapter.id, available: true }, audio,
       queuedPlayback, muted: queuedPlayback && this.forDevice(device)?.muted === true,
-      speaking: false, listening: false, playback: false, playbackThrough: 0, turns: [], notices: [], announcedApprovals: new Set()
+      speaking: false, listening: false, playback: false, playbackThrough: 0, lastActivityAt: performance.now(),
+      turns: [], notices: [], announcedApprovals: new Set()
     };
     this.store.startConversation(id, device, profileId);
     this.conversations.set(id, active);
@@ -283,12 +284,27 @@ export class Sessions {
     for (const [id, entry] of this.responses) if (entry.active === active) this.removeSpeech(id);
   }
   private refresh(active: Active) {
+    active.lastActivityAt = performance.now();
+    this.scheduleIdleCheck(active, this.config.session.silenceTimeoutSeconds * 1000);
+  }
+  private scheduleIdleCheck(active: Active, delayMs: number) {
     clearTimeout(active.timer);
     active.timer = setTimeout(() => {
       if (!this.isActive(active)) return;
-      if (active.working || active.playback || active.listening || [...this.responses.values()].some((entry) => entry.active === active)) this.refresh(active);
-      else void this.finish(active, 'silence timeout');
-    }, this.config.session.silenceTimeoutSeconds * 1000);
+      // All queued conversations on this device share the microphone and speaker.
+      const group = active.queuedPlayback ? [...this.conversations.values()].filter((other) =>
+        other.device === active.device && other.queuedPlayback) : [active];
+      const lastActivity = Math.max(...group.map((other) => other.lastActivityAt));
+      const remaining = this.config.session.silenceTimeoutSeconds * 1000 - (performance.now() - lastActivity);
+      if (remaining > 0) {
+        this.scheduleIdleCheck(active, remaining);
+      } else if (group.some((other) => other.working || other.playback || other.listening) ||
+        [...this.responses.values()].some((entry) => group.includes(entry.active))) {
+        this.refresh(active);
+      } else {
+        for (const other of group) void this.finish(other, 'silence timeout');
+      }
+    }, Math.ceil(delayMs));
     active.timer.unref();
   }
   receive(device: string, pcm: Int16Array, conversationId?: string) {
@@ -340,7 +356,11 @@ export class Sessions {
     if (output?.playbackId !== playbackId) return;
     this.outputs.delete(device);
     output.controller.abort();
-    if (!retry) this.removeSpeech(output.responseId);
+    if (!retry) {
+      const active = this.responses.get(output.responseId)?.active;
+      if (active) this.refresh(active);
+      this.removeSpeech(output.responseId);
+    }
   }
 
   private removeSpeech(responseId: string) {

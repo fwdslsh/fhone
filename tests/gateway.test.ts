@@ -498,6 +498,15 @@ test('routes profiles to distinct OpenCode instances and keeps one native sessio
       event.payload.message?.startsWith('OpenCode did not return a conversational reply.') ?? false);
     expect(unusableReply.payload.available).toBe(true);
     expect(april.speech.map(({ model, voice }) => [model, voice])).toEqual([['unused', 'local'], ['unused', 'local']]);
+    client.send({ type: 'input.text', text: 'Reply with a misplaced marker' });
+    const repaired = await client.wait('transcript.final', (entry) => entry.payload.text === 'The usable answer survived.', 1_500);
+    await client.wait('conversation.working', (entry) => !entry.payload.working && entry.seq > repaired.seq);
+    expect(april.speech.at(-1)?.input).toBe('The usable answer survived.');
+    const restored = await fetch(new URL(`/api/opencode-instances/april/sessions/${first.payload.nativeSessionId}`, gateway.server.url), {
+      headers: { authorization: `Bearer ${token}` }
+    }).then((response) => response.json() as Promise<OpenCodeSessionHistory>);
+    expect(restored.lines).toContainEqual(expect.objectContaining({ speaker: 'assistant', text: 'The usable answer survived.' }));
+    expect(restored.lines.some((line) => line.text.includes(april.notes))).toBe(false);
     client.send({ type: 'input.text', text: 'What agents can you talk to?' });
     const next = await client.wait('transcript.final', (entry) => entry.payload.text === 'april: What agents can you talk to?');
     await client.wait('conversation.working', (entry) => !entry.payload.working && entry.seq > next.seq);
@@ -568,7 +577,7 @@ test('routes profiles to distinct OpenCode instances and keeps one native sessio
     const target = second.sessions.get(switched.payload.nativeSessionId!)!;
     expect(target).toMatchObject({ agent: 'second', location: { directory: '/other' } });
     expect(target.model).toBeUndefined();
-    expect(april.prompts).toHaveLength(7);
+    expect(april.prompts).toHaveLength(8);
     client.send({ type: 'task.delegate', profileId: secondProfile, request: 'Background read', requestId: 'background' });
     const background = await client.wait('task.completed', (entry) => entry.payload.request === 'Background read');
     expect(background.payload.result?.detail).toBe('second: Background read');
@@ -713,6 +722,45 @@ test('queues speech on two native conversations and takes over only the selected
     await Promise.all([native.server.stop(true), stt.stop(true)]);
   }
 }, 15_000);
+
+test('keeps the device’s queued conversations together until the whole voice session is idle', async () => {
+  const native = openCodeFixture('native');
+  await gateway.close();
+  store = new Store(dbPath);
+  const first = store.profile('default')!;
+  const endpoint = { url: native.server.url.href, model: 'speech' };
+  config.agents.native = { type: 'opencode', url: endpoint.url, username: 'opencode' };
+  config.projects[first.delegation.defaultProject] = { adapter: 'native' };
+  config.voice.providers.lab = { type: 'modular', stt: endpoint, tts: endpoint, voices: ['local'], endSilenceMs: 480, minSpeechMs: 160 };
+  config.session.silenceTimeoutSeconds = 2;
+  const profile = { ...first, voice: { provider: 'lab', voice: 'local' } };
+  store.saveProfile('default', profile);
+  store.saveProfile('second', { ...profile, name: 'Second' });
+  gateway = createGateway(config, store, { hostname: '127.0.0.1', port: 0, webRoot });
+  try {
+    const client = connect(pair().token);
+    await client.wait('replay.ready');
+    client.send({ type: 'session.start', audio: true, queuedPlayback: true });
+    const first = await client.wait('session.started', (event) => event.payload.profileId === 'default');
+    client.send({ type: 'session.start', audio: true, queuedPlayback: true, profileId: 'second' });
+    const second = await client.wait('session.started', (event) => event.payload.profileId === 'second');
+    client.send({ type: 'input.text', text: 'Wait until interrupted', conversationId: second.conversationId });
+    await client.wait('transcript.final', (event) => event.payload.speaker === 'user');
+    await Bun.sleep(2_150);
+    expect(client.events.some((event) => event.type === 'session.ended')).toBe(false);
+    client.send({ type: 'input.interrupt' });
+    await client.wait('assistant.interrupted', (event) => event.conversationId === second.conversationId);
+    client.send({ type: 'session.start', audio: true, queuedPlayback: true });
+    const returned = await client.wait('session.started', (event) => event.seq > second.seq && event.payload.profileId === 'default');
+    expect(returned.payload.nativeSessionId).toBe(first.payload.nativeSessionId);
+    expect(returned.conversationId).toBe(first.conversationId);
+    await Promise.all([first, second].map(({ conversationId }) => client.wait('session.ended',
+      (event) => event.conversationId === conversationId && event.payload.reason === 'silence timeout', 4_000)));
+  } finally {
+    await gateway.sessions.close('test ended');
+    await native.server.stop(true);
+  }
+}, 12_000);
 
 test('barge-in clears buffered playback and sends transcribed corrections to the same conversation', async () => {
   const { ModularSession } = await import('../packages/gateway/src/providers/modular');

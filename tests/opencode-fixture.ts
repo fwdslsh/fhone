@@ -30,7 +30,9 @@ export function openCodeFixture(serverName: string, authorization?: string) {
   function complete(session: Session, prompt: Prompt, reply = `${serverName}: ${prompt.text}`) {
     const portable = instructions.has(session.id);
     session.messages.unshift({ type: 'user', id: prompt.id, text: portable ? `${prompt.text}\n\n${conversationReplyFormat}` : prompt.text });
-    session.messages.unshift({ type: 'assistant', id: `assistant-${prompt.id}`, content: [{ type: 'text', text: portable && prompt.text !== 'Only internal notes' ? frame(reply) : reply }] });
+    const response = prompt.text === 'Reply with a misplaced marker' ? `${notes}.<reply>The usable answer survived.`
+      : portable && prompt.text !== 'Only internal notes' ? frame(reply) : reply;
+    session.messages.unshift({ type: 'assistant', id: `assistant-${prompt.id}`, content: [{ type: 'text', text: response }] });
     session.messages.unshift({ type: 'idle', outcome: 'completed' });
     session.time.updated = Date.now();
     publish('session.execution.succeeded', { sessionID: session.id });
@@ -118,7 +120,7 @@ export function openCodeFixture(serverName: string, authorization?: string) {
           session.approval = prompt;
           publish('permission.asked', { sessionID: id });
         }
-        else complete(session, prompt, prompt.text === 'Only internal notes' ? notes : undefined);
+        else complete(session, prompt, prompt.text === 'Only internal notes' ? notes + ' The literal marker is `<reply>`.' : undefined);
         return data(prompt);
       }
       if (action === 'interrupt') {
