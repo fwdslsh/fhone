@@ -34,7 +34,7 @@ Each release includes a `SHA256SUMS` file. The macOS and Windows builds may prom
 
 See the [setup workflow diagram](setup-workflow.md) for the steps and options on each path.
 
-Local speech uses English models downloaded once when you run the test, about 128 MB. The desktop processes the microphone audio and playback, and OpenCode receives the transcript. The model OpenCode uses for chat can require its own credentials or internet access. Keep the desktop app running while other paired devices use its local speech. Docker and remote OpenCode use speech services reachable from their own host.
+Local speech uses English models downloaded once when you first play a sample or run the test, about 128 MB. Choose a **Built-in voice** and select **Play sample** to hear Pocket TTS before testing the whole conversation. The desktop processes microphone audio and playback, and OpenCode receives the transcript. The chat model can still require its own credentials or internet access. Keep the desktop app running while other paired devices use its local speech. Docker and remote OpenCode use speech services reachable from their own host.
 
 Dedicated setup starts with OpenCode’s default chat model. You can choose a saved key from OpenCode 1 or a running local OpenCode 2 service, or enter a provider key. Testing copies the selected key into fhone’s dedicated OpenCode. Choosing Console speech selects a single saved Console key if available. To use a browser sign-in you already completed, connect to the existing OpenCode 2 instance. [OpenCode provider accounts](https://opencode.ai/docs/cli/providers/#accounts)
 

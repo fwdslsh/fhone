@@ -1,6 +1,7 @@
 import type { SpeechCatalog, Profile, ProjectAgents } from '@assistant/protocol';
 import { profileIssues, projectRoute, type Config, type Endpoint, type ModularConfig } from './config';
 import type { AgentAdapter } from './contracts';
+import { setupCatalog } from './setup-check.mjs';
 
 export async function projectAgents(project: string, config: Config, agents: ReadonlyMap<string, AgentAdapter>,
   selection?: Pick<Profile['delegation'], 'instanceId' | 'directory'>): Promise<ProjectAgents | undefined> {
@@ -81,12 +82,18 @@ export async function speechCatalog(config: ModularConfig): Promise<SpeechCatalo
     return request;
   }
 
-  const [transcription, speech] = await Promise.all([ids(config.stt), ids(config.tts)]);
+  const [transcription, speech, { choices: voices, allowCustomVoices }] = await Promise.all([
+    ids(config.stt), ids(config.tts), setupCatalog({ target: 'voices', endpoint: config.tts })
+  ]);
   const choices = (endpoint: Endpoint, values: string[], accepts: (model: string) => boolean) =>
     [...new Set([endpoint.model, ...values.filter(accepts)])];
   return {
     transcription: choices(config.stt, transcription, (model) => /whisper|transcri|\bstt\b/i.test(model)),
     speech: choices(config.tts, speech, (model) => /kokoro|speech|\btts\b/i.test(model)),
-    voices: { [config.tts.model]: config.voices, ...config.voicesByModel }
+    ...(allowCustomVoices === false && voices.length ? { allowCustomVoices } : {}),
+    voices: {
+      ...config.voicesByModel,
+      [config.tts.model]: [...new Set([...(config.voicesByModel?.[config.tts.model] ?? config.voices), ...voices])]
+    }
   };
 }

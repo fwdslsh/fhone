@@ -62,7 +62,8 @@ export async function setupCatalog({ target, endpoint }) {
     });
     const choices = [...new Set(values)].slice(0, 150);
     const recommended = choices.length === 1 && confirmed.has(choices[0]) ? choices[0] : undefined;
-    return recommended ? { choices, recommended } : { choices };
+    return { choices, ...(recommended ? { recommended } : {}),
+      ...(target === 'voices' && data?.allow_custom_voices === false ? { allowCustomVoices: false } : {}) };
   } catch (error) {
     if ([404, 405, 501].includes(error?.status)) return { choices: [] };
     return { choices: [], issue: failure(target === 'stt' ? 'Transcription catalog' : 'Speech catalog', error) };
@@ -126,6 +127,15 @@ async function renderSpeech(tts, voice, text, signal) {
   const samples = Int16Array.from({ length: bytes.length / 2 }, (_, index) => bytes.readInt16LE(index * 2));
   if (!samples.some(sample => Math.abs(sample) > 64)) return { speechIssue: 'The speech service returned silent audio.' };
   return { samples, audio: Buffer.from(waveFile(samples, playbackRate)).toString('base64') };
+}
+
+export async function setupVoicePreview({ tts, voice }, signal) {
+  try {
+    const { audio, speechIssue } = await renderSpeech(tts, voice, previewText, signal);
+    return audio ? { audio } : { issue: speechIssue };
+  } catch (error) {
+    return { issue: failure('Speech', error) };
+  }
 }
 
 async function hear(stt, samples, signal) {

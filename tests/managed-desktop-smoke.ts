@@ -1,4 +1,4 @@
-import { _electron, chromium, expect, type Browser, type ElectronApplication } from '@playwright/test';
+import { _electron, chromium, expect, type Browser, type ElectronApplication, type Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { createHash, X509Certificate } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
@@ -123,6 +123,14 @@ async function expectStopped(origin: string) {
   await expect.poll(() => fetch(origin, { signal: AbortSignal.timeout(1000) }).then(() => false, () => true)).toBe(true);
 }
 
+function trackPlayback(page: Page) {
+  let chunks = 0;
+  page.on('websocket', socket => socket.on('framereceived', ({ payload }) => {
+    if (Buffer.isBuffer(payload)) chunks++;
+  }));
+  return () => chunks;
+}
+
 try {
   if (localModels) {
     const directory = join(appData, 'speech');
@@ -211,7 +219,7 @@ try {
   await expect(preview).toBeEnabled();
   expect(setupPrompts).toBe(2);
   await expect(setup.getByText('Transcription verified.')).toBeVisible();
-  await expect(setup.locator('audio')).toHaveAttribute('src', /^blob:/);
+  await expect(setup.getByLabel('Voice preview', { exact: true })).toHaveAttribute('src', /^blob:/);
   const call = async (method: string, input?: object) => {
     const response = await fetch(new URL(`/api/rpc/fhone/${method}`, first.url), {
       method: 'POST', headers: { 'Content-Type': 'application/json',
@@ -241,16 +249,22 @@ try {
     await back.click();
     await keyChoice.selectOption('default');
     await setup.getByRole('radio', { name: 'On this computer' }).check();
+    const localVoice = setup.getByLabel('Built-in voice', { exact: true });
+    const sample = setup.getByLabel('Built-in voice sample');
+    const promptsBeforeSample = setupPrompts;
+    await expect(localVoice).toHaveValue('loona');
+    await localVoice.selectOption('marius');
+    await setup.getByRole('button', { name: 'Play sample' }).click();
+    await expect.poll(() => sample.evaluate((audio: HTMLAudioElement) => audio.readyState), { timeout: 30_000 }).toBeGreaterThan(1);
+    await localVoice.selectOption('javert');
+    await expect(sample).toBeHidden();
+    await setup.getByRole('button', { name: 'Play sample' }).click();
+    await expect.poll(() => sample.evaluate((audio: HTMLAudioElement) => audio.readyState), { timeout: 30_000 }).toBeGreaterThan(1);
+    expect(setupPrompts).toBe(promptsBeforeSample);
     await nextStep.click();
     await setup.getByRole('button', { name: 'Try speaking' }).click();
     await expect(setup.getByText('OpenCode replied “I can hear you clearly.”')).toBeVisible({ timeout: 30_000 });
     await expect(setup.getByText(/Heard .*your country/)).toBeVisible();
-    await back.click();
-    await keyChoice.selectOption({ label: 'Use saved OpenAI key (OpenCode 1)' });
-    await setup.getByRole('radio', { name: 'Use my own speech services' }).check();
-    await nextStep.click();
-    await setup.getByRole('button', { name: 'Test and preview' }).click();
-    await expect(setup.getByText('Transcription verified.')).toBeVisible();
   }
   await expect(setup.getByLabel('Allow phone access')).not.toBeChecked();
   await setup.getByLabel('Allow phone access').check();
@@ -260,6 +274,8 @@ try {
   await expect(setup.getByRole('alert')).toContainText('Could not verify the private HTTPS address');
   proxyTarget = target;
   const next = application!.waitForEvent('window');
+  let desktopPlayback = () => 0;
+  application!.once('window', page => { desktopPlayback = trackPlayback(page); });
   await setup.getByRole('button', { name: 'Finish', exact: true }).click();
   const voice = await next;
   await expect(voice.getByRole('button', { name: 'Start conversation' })).toBeEnabled();
@@ -267,6 +283,23 @@ try {
   const origin = new URL(voice.url()).origin;
   const token = await voice.evaluate(() => localStorage.getItem('assistant.device-token'));
   expect(token).toMatch(/^[\w-]{43}$/);
+  if (localModels) {
+    await voice.getByRole('button', { name: 'Settings', exact: true }).click();
+    await voice.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Profile' }).click();
+    const picker = voice.getByRole('combobox', { name: 'Voice', exact: true });
+    await expect(picker).toHaveValue('javert');
+    await expect(picker.locator('option')).toHaveText(['Provider default', 'javert', 'loona', 'alba', 'marius']);
+    await picker.selectOption('alba');
+    await voice.getByLabel('Name', { exact: true }).fill('Alba profile');
+    await voice.getByRole('button', { name: 'Save as new' }).click();
+    await expect(voice.getByText('Profile saved.', { exact: true })).toBeVisible();
+    const profiles = voice.getByRole('combobox', { name: 'Active profile' });
+    await profiles.selectOption('default');
+    await expect(picker).toHaveValue('javert');
+    await profiles.selectOption({ label: 'Alba profile' });
+    await expect(picker).toHaveValue('alba');
+    await voice.getByRole('button', { name: 'Back to voice' }).click();
+  }
   await voice.getByRole('button', { name: 'Start conversation' }).click();
   await expect(voice.getByText('Mic live', { exact: true })).toBeVisible();
   if (localModels) await voice.getByRole('button', { name: 'Mute microphone' }).click();
@@ -274,7 +307,8 @@ try {
   await voice.getByLabel('Message', { exact: true }).fill('Check the dedicated assistant');
   await voice.getByRole('button', { name: 'Send message' }).click();
   await expect(voice.getByText(reply, { exact: true })).toBeVisible({ timeout: 15_000 });
-  await expect.poll(() => speech.some(text => text.includes(reply))).toBe(true);
+  if (localModels) await expect.poll(desktopPlayback).toBeGreaterThan(0);
+  else await expect.poll(() => speech.some(text => text.includes(reply))).toBe(true);
   await voice.getByRole('button', { name: 'Back to voice' }).click();
   await voice.getByRole('button', { name: 'End conversation' }).click();
 
@@ -285,16 +319,19 @@ try {
   expect(invite.url).toBe(phoneOrigin);
   phone = await chromium.launch({ headless: false, args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', ...httpsArgs] });
   const handset = await phone.newPage({ permissions: ['microphone'], viewport: { width: 390, height: 780 }, isMobile: true });
+  const phonePlayback = trackPlayback(handset);
   await handset.goto(`${invite.url}/#pair=${invite.code}`);
   await handset.getByRole('button', { name: 'Pair device' }).click();
   await handset.getByRole('button', { name: 'Start conversation' }).click();
   await expect(handset.getByText('Mic live', { exact: true })).toBeVisible();
+  if (localModels) await handset.getByRole('button', { name: 'Mute microphone' }).click();
   const replies = speech.filter(text => text.includes(reply)).length;
   await handset.getByRole('button', { name: 'Open transcript' }).click();
   await handset.getByLabel('Message', { exact: true }).fill('Check the dedicated assistant from my phone');
   await handset.getByRole('button', { name: 'Send message' }).click();
   await expect(handset.getByText(reply, { exact: true })).toBeVisible({ timeout: 15_000 });
-  await expect.poll(() => speech.filter(text => text.includes(reply)).length).toBeGreaterThan(replies);
+  if (localModels) await expect.poll(phonePlayback).toBeGreaterThan(0);
+  else await expect.poll(() => speech.filter(text => text.includes(reply)).length).toBeGreaterThan(replies);
 
   await application!.close();
   await Promise.all([expectStopped(origin), expectStopped(first.url)]);

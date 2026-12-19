@@ -254,7 +254,7 @@ async function finishSetup(upstream: string, instanceId: string, link: string) {
     await expect(finish).toBeHidden();
     await setup.getByRole('button', { name: 'Test and preview' }).click();
     await expect(setup.getByText('Transcription verified.')).toBeVisible();
-    await expect(setup.locator('audio')).toHaveAttribute('src', /^blob:/);
+    await expect(setup.getByLabel('Voice preview', { exact: true })).toHaveAttribute('src', /^blob:/);
     await expect(setup.getByText(testKey, { exact: false })).toHaveCount(0);
     await expect(finish).toBeEnabled();
     const next = app.waitForEvent('window');
@@ -371,7 +371,7 @@ async function firstRunWithLocalSpeech(upstream: string, models: string) {
     await expect(checks).toBeVisible({ timeout: 35_000 });
     await expect(checks).toContainText('OpenCode replied “I can hear you clearly.”');
     await expect(wizard.getByText(/Heard .*your country/)).toBeVisible();
-    await expect.poll(() => wizard.locator('audio').evaluate((audio: HTMLAudioElement) => audio.duration)).toBeGreaterThan(.5);
+    await expect.poll(() => wizard.getByLabel('Voice preview', { exact: true }).evaluate((audio: HTMLAudioElement) => audio.duration)).toBeGreaterThan(.5);
     expect(await sessionCount()).toBe(before);
     expect(await Bun.file(join(data, 'gateway.json')).exists()).toBe(false);
     expect(speechCalls).toHaveLength(0);

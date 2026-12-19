@@ -61,7 +61,8 @@
       "setup.css",
       "setup.js",
       "setup-preload.cjs",
-      "assets/"
+      "assets/",
+      "voices/*.wav"
     ],
     "mac": {
       "artifactName": "fhone-${version}-macos-${arch}.${ext}",

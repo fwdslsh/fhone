@@ -22,7 +22,6 @@ let needsAddress = false;
 let manualConnection = false;
 let verification;
 let tested = false;
-let previewUrl;
 let requirementRequest = 0;
 let savedKeys = [];
 let rememberedKey;
@@ -143,6 +142,7 @@ function updateFields() {
   item('model-key').disabled = !manual;
   item('model-key').required = Boolean(manual);
   active('speech-choice', voice && localAvailable, !voice || !localAvailable || busy);
+  active('local-voice-options', voice && speech === 'local');
   active('console-speech-option', allowsConsoleSpeech());
   for (const choice of document.querySelectorAll('input[name="speech"]')) choice.checked = choice.value === speech;
   active('speech', showSpeech);
@@ -177,6 +177,7 @@ function updateFields() {
 }
 
 function go(next) {
+  if (step === 'voice' && next !== step) clearAudio('voice-sample');
   step = next;
   message('error', '');
   message('status', '');
@@ -185,16 +186,29 @@ function go(next) {
   item('step-title').focus();
 }
 
+function clearAudio(id) {
+  const player = item(id);
+  const url = player.getAttribute('src');
+  if (!url) return;
+  player.removeAttribute('src');
+  player.load();
+  player.hidden = true;
+  URL.revokeObjectURL(url);
+}
+
+function playAudio(id, audio) {
+  const player = item(id);
+  const bytes = Uint8Array.from(atob(audio), byte => byte.charCodeAt(0));
+  player.src = URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }));
+  player.hidden = false;
+  void player.play().catch(() => {});
+}
+
 function resetTest() {
   tested = false;
   verification = undefined;
   active('test-result', false);
-  const player = item('preview');
-  player.removeAttribute('src');
-  player.load();
-  player.hidden = true;
-  if (previewUrl) URL.revokeObjectURL(previewUrl);
-  previewUrl = undefined;
+  clearAudio('preview');
 }
 
 async function requirements() {
@@ -282,8 +296,9 @@ function endpoint(kind) {
 }
 
 function draft(mode) {
+  const localSpeech = speechMode() === 'local';
   return {
-    localSpeech: speechMode() === 'local',
+    localSpeech,
     ...(mode === 'managed' ? {
       credentialId: selectedKey()?.id,
       modelProvider: manualProviders.has(item('saved-key').value) ? item('saved-key').value : undefined,
@@ -293,7 +308,7 @@ function draft(mode) {
       url: item('opencode-url').value, auth: item('auth').value, username: item('username').value,
       password: item('password').value, token: item('opencode-token').value
     } : undefined,
-    stt: endpoint('stt'), tts: endpoint('tts'), voice: item('voice').value
+    stt: endpoint('stt'), tts: endpoint('tts'), voice: item(localSpeech ? 'local-voice' : 'voice').value
   };
 }
 
@@ -312,27 +327,21 @@ function showTest(result) {
     entry.textContent = text;
     return entry;
   }));
-  if (result.audio) {
-    const bytes = Uint8Array.from(atob(result.audio), byte => byte.charCodeAt(0));
-    previewUrl = URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }));
-    const player = item('preview');
-    player.src = previewUrl;
-    player.hidden = false;
-    void player.play().catch(() => {});
-  }
+  if (result.audio) playAudio('preview', result.audio);
   active('test-result', true);
   tested = Boolean(result.audio && result.transcript && !result.openCodeIssue && !result.speechIssue && !result.transcriptionIssue);
   verification = result.verification;
 }
 
 window.gatewaySetup.onProgress(text => message('status', text));
-window.gatewaySetup.read().then(({ origin, managed, phoneOrigin, issue, kde: hasKde, handoff: fromOpenCode }) => {
+window.gatewaySetup.read().then(({ origin, managed, phoneOrigin, issue, kde: hasKde, handoff: fromOpenCode, localVoices }) => {
   handoff = fromOpenCode;
   kde = hasKde;
   loaded = true;
   item('origin').value = origin;
   item('allow-phone').checked = Boolean(phoneOrigin);
   item('phone-origin').value = phoneOrigin ?? '';
+  item('local-voice').replaceChildren(...localVoices.map(({ id, label }) => new Option(label, id)));
   if (handoff) {
     mode = 'opencode';
     go('connection');
@@ -378,6 +387,7 @@ item('retry').addEventListener('click', () => void requirements());
 
 form.addEventListener('input', event => {
   const id = event.target.id;
+  if (id === 'local-voice' || event.target.name === 'speech') clearAudio('voice-sample');
   if (id === 'model-key') manualKeys.set(item('saved-key').value, event.target.value);
   if (id === 'saved-key') {
     chooseModelSource(event.target.value);
@@ -438,6 +448,15 @@ for (const button of catalogButtons) {
 item('widget').addEventListener('click', () => {
   void run(window.gatewaySetup.installWidget, 'Installing the Plasma widget…', 'Widget installed. Add fhone from Plasma’s widget picker.');
 });
+item('play-voice').addEventListener('click', () => {
+  clearAudio('voice-sample');
+  void run(async () => {
+    const result = await window.gatewaySetup.check({ mode, action: 'voice-preview', input: { voice: item('local-voice').value } });
+    if (result.issue) return result.issue;
+    playAudio('voice-sample', result.audio);
+  }, 'Preparing your voice sample…');
+});
+
 async function preview(utterance) {
   const result = await window.gatewaySetup.check({ mode, action: 'preview', input: { ...draft(mode), utterance } });
   if (result.issue) {

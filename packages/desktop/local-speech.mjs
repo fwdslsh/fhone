@@ -17,6 +17,13 @@ const assets = [
   { kind: 'tts', name: 'sherpa-onnx-pocket-tts-int8-2026-01-26', bytes: 98337865,
     sha256: 'f4da7c7bd465f7b91e89191487fe90504396a51d6f0bcf94d0787633e2657293', label: 'playback' }
 ];
+export const localVoices = [
+  { id: 'loona', label: 'Loona' },
+  { id: 'alba', label: 'Alba' },
+  { id: 'javert', label: 'Javert' },
+  { id: 'marius', label: 'Marius' }
+];
+const defaultVoice = localVoices[0].id;
 
 async function downloadModel(directory, asset, progress) {
   const installed = join(directory, asset.name);
@@ -94,6 +101,11 @@ export class LocalSpeech {
     });
   }
 
+  async connection(voice = defaultVoice, progress) {
+    if (!localVoices.some(({ id }) => id === voice)) throw new Error('Choose a built-in voice.');
+    return { ...await this.prepare(progress), voice };
+  }
+
   async #start(progress, download) {
     await mkdir(this.directory, { recursive: true, mode: 0o700 });
     if (download) for (const asset of assets) await downloadModel(this.directory, asset, progress);
@@ -137,12 +149,14 @@ export class LocalSpeech {
   async #serve(request, response, token) {
     const send = (status, value, type = 'application/json') => response.writeHead(status, { 'Content-Type': type }).end(value);
     if (request.headers.origin || request.headers.authorization !== `Bearer ${token}`) return send(401);
-    const route = request.url;
+    const route = request.url.split('?', 1)[0];
     if (request.method === 'GET') {
       if (route === '/v1/models') return send(200, JSON.stringify({ data: [
         { id: 'moonshine', task: 'automatic-speech-recognition' }, { id: 'pocket', task: 'text-to-speech' }
       ] }));
-      if (route === '/v1/audio/voices') return send(200, JSON.stringify({ voices: ['default'] }));
+      if (route === '/v1/audio/voices') return send(200, JSON.stringify({
+        voices: localVoices.map(({ id }) => id), allow_custom_voices: false
+      }));
     }
     if (request.method !== 'POST' || !['/v1/audio/transcriptions', '/v1/audio/speech'].includes(route)) return send(404);
     if (this.#pending >= 6) return send(503);
@@ -161,12 +175,12 @@ export class LocalSpeech {
           send(200, JSON.stringify({ text }));
         });
       }
-      const { input, response_format: format } = JSON.parse(payload.toString('utf8'));
+      const { input, voice, response_format: format } = JSON.parse(payload.toString('utf8'));
       if (typeof input !== 'string' || !input.trim() || input.length > 4000 || format !== 'pcm') return send(400);
       await this.#enqueue('tts', async () => {
         if (response.destroyed) return;
         const { synthesize } = await this.#getEngine();
-        await synthesize(input, (pcm) => {
+        await synthesize(input, voice, (pcm) => {
           if (response.destroyed) return false;
           if (!response.headersSent) response.writeHead(200, { 'Content-Type': 'application/octet-stream' });
           response.write(pcm);
@@ -208,9 +222,18 @@ export class LocalSpeech {
       textConditioner: model(1, 'text_conditioner.onnx'), vocabJson: model(1, 'vocab.json'),
       tokenScoresJson: model(1, 'token_scores.json')
     }, numThreads: 2 } });
-    const reference = sherpa.readWave(model(1, 'test_wavs/loona.wav'), false);
-    if (tts.sampleRate !== 24_000 || !reference?.samples?.length) throw new Error('Local speech model could not be loaded.');
-    const synthesize = async (text, write) => {
+    if (tts.sampleRate !== 24_000) throw new Error('Local speech model could not be loaded.');
+    const references = new Map();
+    const synthesize = async (text, voice, write) => {
+      // Older profiles could save any voice ID while local speech always used Loona.
+      const id = localVoices.find((entry) => entry.id === voice)?.id ?? defaultVoice;
+      if (!references.has(id)) {
+        const reference = id === defaultVoice ? sherpa.readWave(model(1, 'test_wavs/loona.wav'), false)
+          : waveform(await readFile(new URL(`voices/${id}.wav`, import.meta.url)));
+        if (!reference?.samples?.length) throw new Error('Could not load the built-in voice.');
+        references.set(id, reference);
+      }
+      const reference = references.get(id);
       let streamed = false;
       const output = (samples) => {
         const pcm = Buffer.alloc(samples.length * 2);

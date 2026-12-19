@@ -16,6 +16,8 @@ In **Settings → OpenCode**, choose an instance and optionally set its working 
 
 In **Settings → Profile**, edit the **Persona prompt**, language, and **Voice ID**. **Settings → Audio** controls the speech provider and models, microphone, speakers, and listening settings. You can type model IDs even when a provider has no catalog. Voice and persona changes apply on the next turn.
 
+With the desktop’s built-in speech provider, use **Settings → Profile → Voice** to pick Loona, Alba, Javert, or Marius. Save the profile to apply its own voice. **Provider default** uses the voice chosen during setup.
+
 On Android, use the speaker and handset icons beside **Settings** to choose speakerphone or earpiece. Adjust **Speaker volume** under **Settings → Audio**. fhone remembers the route and volume on that device.
 
 A profile export references its OpenCode connection by ID. To import a profile into another gateway, register the connection there and use its ID in the exported JSON. Credentials stay in the gateway database.

@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { gatewayInvitation, gatewayOrigin, matchesOrigin, phoneGatewayOrigin, readSettings, writeSettings } from './settings.mjs';
 import { enrollDesktop, localOpenCode, openCodeSetup, setupLink, speechConnection } from './opencode-setup.mjs';
 import { ManagedOpenCode, managedSpeech } from './managed-opencode.mjs';
-import { LocalSpeech } from './local-speech.mjs';
+import { LocalSpeech, localVoices } from './local-speech.mjs';
 
 const isMac = process.platform === 'darwin';
 const setupFile = fileURLToPath(new URL('./setup.html', import.meta.url));
@@ -356,7 +356,7 @@ async function start() {
   ipcMain.handle('gateway:read', (event) => {
     ensureSetupSender(event);
     return { origin: settings.origin, managed: settings.managed, phoneOrigin: settings.phoneOrigin, issue: setupIssue || settings.issue,
-      handoff: Boolean(setupInstance), kde: process.platform === 'linux' };
+      handoff: Boolean(setupInstance), kde: process.platform === 'linux', localVoices };
   });
   ipcMain.handle('gateway:detect', async (event) => {
     ensureSetupSender(event);
@@ -468,6 +468,12 @@ async function start() {
     const window = setup;
     setupBusy = true;
     try {
+      if (action === 'voice-preview') {
+        if (!allowsLocalSpeech(mode)) return { issue: 'Local speech needs an OpenCode server on this computer.' };
+        const speech = await localSpeech.connection(input?.voice, downloadProgress(window));
+        const { setupVoicePreview } = await import(pathToFileURL(join(services.root, 'packages/gateway/src/setup-check.mjs')).href);
+        return await setupVoicePreview(speech);
+      }
       const managed = mode === 'managed' && !setupInstance;
       const connection = managed ? await startDedicated() : mode === setupConnection?.mode ? setupConnection?.connection : undefined;
       if (managed && action === 'model') {
@@ -489,7 +495,7 @@ async function start() {
             speech = managedSpeech({ modelKey: consoleKey });
           }
         }
-        speech ??= offline ? await localSpeech.prepare(downloadProgress(window)) : speechConnection(input);
+        speech ??= offline ? await localSpeech.connection(input?.voice, downloadProgress(window)) : speechConnection(input);
         let result;
         if (connection) {
           result = await connection.check({ action, connection: speech, model, utterance: input?.utterance });
@@ -507,7 +513,8 @@ async function start() {
           }
         }
         if (result.verification && setup === window) {
-          setupPreviewResult = { mode, verification: result.verification, offline, credentialId: input?.credentialId, model, consoleKey };
+          setupPreviewResult = { mode, verification: result.verification, offline, credentialId: input?.credentialId,
+            model, consoleKey, localVoice: offline ? speech.voice : undefined };
         }
         return result;
       }
@@ -547,10 +554,11 @@ async function start() {
       const preview = setupPreviewResult?.mode === choice.mode &&
         setupPreviewResult?.verification === choice.verification ? setupPreviewResult : undefined;
       if (choice.config && (dedicatedChoice || offline) && (!preview || preview.offline !== offline ||
-          preview.credentialId !== choice.config.credentialId || (offline && !allowsLocalSpeech(choice.mode)))) {
+          preview.credentialId !== choice.config.credentialId ||
+          (offline && (!allowsLocalSpeech(choice.mode) || preview.localVoice !== choice.config.voice)))) {
         return 'Test the current model and voice settings before finishing setup.';
       }
-      const local = offline ? await localSpeech.prepare() : undefined;
+      const local = offline ? await localSpeech.connection(choice.config.voice) : undefined;
       if (local) await localSpeech.activate();
       if (connection) {
         const config = choice.config;

@@ -80,6 +80,8 @@
   let settingsScroll = $state<HTMLElement>();
   let agents = $state<ProjectAgents>();
   let speechModels = $state<SpeechCatalog>();
+  let voiceOptions = $derived(speechModels?.voices[editSpeech] ?? editProvider?.voices ?? []);
+  let fixedVoices = $derived(speechModels?.allowCustomVoices === false && editSpeech === editProvider?.defaults?.speechModel);
   let discardingAudio = false;
   let pageError = $state('');
   let settingsNotice = $state('');
@@ -1118,16 +1120,16 @@
                     {#if settingsPage === 'profile'}
                       <section class="settings-section" aria-labelledby="profile-heading">
                         <h2 id="profile-heading" class="sr-only">Profile</h2>
-                        {#if editProvider?.defaults}
+                        {#if editProvider?.defaults && !fixedVoices}
                           <label class="field-label profile-voice">Voice ID
                             <Picker label="Voice ID" editable listId="voice-suggestions" value={voiceInput} placeholder="Model default"
-                              options={(speechModels?.voices[editSpeech] ?? editProvider.voices).map((value) => ({ value }))}
+                              options={voiceOptions.map((value) => ({ value }))}
                               onInput={changeVoice} onChange={changeVoice} />
                           </label>
                         {:else}
                           <label class="field-label profile-voice">Voice
-                            <Picker label="Voice" value={voiceInput || 'default'}
-                              options={[{ value: 'default', label: 'Provider default' }, ...(editProvider?.voices ?? []).filter((name) => name !== 'default').map((value) => ({ value }))]}
+                            <Picker label="Voice" value={voiceOptions.includes(voiceInput) ? voiceInput : 'default'}
+                              options={[{ value: 'default', label: 'Provider default' }, ...voiceOptions.filter((name) => name !== 'default').map((value) => ({ value }))]}
                               onChange={changeVoice} />
                           </label>
                         {/if}

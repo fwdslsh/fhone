@@ -124,7 +124,8 @@ try {
   const preview = setup.getByRole('button', { name: 'Test and preview' });
   await preview.click();
   await expect(setup.getByText('Transcription rejected the credentials (HTTP 401).')).toBeVisible();
-  await expect(setup.locator('audio')).toHaveAttribute('src', /^blob:/);
+  const player = setup.getByLabel('Voice preview', { exact: true });
+  await expect(player).toHaveAttribute('src', /^blob:/);
   const submit = setup.getByRole('button', { name: 'Finish', exact: true });
   await expect(submit).toBeHidden();
   await back.click();
@@ -133,7 +134,7 @@ try {
   await nextStep.click();
   await preview.click();
   await expect(setup.getByText('Transcription heard “Hello from the fixture.”')).toBeVisible();
-  await expect.poll(() => setup.locator('audio').evaluate((audio: HTMLAudioElement) => audio.duration)).toBe(1);
+  await expect.poll(() => player.evaluate((audio: HTMLAudioElement) => audio.duration)).toBe(1);
   await expect(submit).toBeEnabled();
   for (let index = 0; index < 4; index++) await back.click();
   await docker.click();
