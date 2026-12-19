@@ -356,6 +356,49 @@ test('uses OpenCode profiles across reload, handoff, and session history at widg
   await expectNoOuterOverflow(page);
 });
 
+test('keeps two voice conversations open and pauses between their speakers', async ({ page, request }, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop');
+  await page.addInitScript(() => {
+    navigator.mediaDevices.getUserMedia = async () => new AudioContext().createMediaStreamDestination().stream;
+  });
+  const plays: number[] = [];
+  const ended: string[] = [];
+  page.on('websocket', (socket) => socket.on('framesent', ({ payload }) => {
+    if (typeof payload !== 'string') return;
+    const command = JSON.parse(payload);
+    if (command.type === 'speech.play') plays.push(performance.now());
+    if (command.type === 'session.end') ended.push(command.conversationId);
+  }));
+  const { code, url } = await (await request.post('http://localhost:4185/test-queue')).json();
+  await page.goto(url);
+  await page.getByLabel('Pairing code').fill(code);
+  await page.getByRole('button', { name: 'Pair device' }).click();
+  await page.getByRole('button', { name: 'Start conversation' }).click();
+  await expect(page.getByText('Replying to April')).toBeVisible();
+  await page.getByRole('button', { name: 'Open transcript', exact: true }).click();
+  const send = async (text: string) => {
+    await page.getByLabel('Message', { exact: true }).fill(text);
+    await page.getByRole('button', { name: 'Send message' }).click();
+  };
+  await send('Check the fixture');
+  await expect.poll(() => plays.length).toBe(1);
+  const assistant = page.getByRole('region', { name: 'Voice controls' }).getByRole('combobox', { name: 'Assistant' });
+  await assistant.selectOption('rhiza');
+  await expect(page.getByText('Replying to Rhiza')).toBeVisible();
+  await send('Rhiza, reply while April works');
+  await expect(page.getByText('other: Rhiza, reply while April works', { exact: true })).toBeVisible();
+  await expect.poll(() => plays.length).toBe(2);
+  expect(plays[1] - plays[0]).toBeGreaterThanOrEqual(1000);
+  expect(ended).toHaveLength(0);
+  await assistant.selectOption('default');
+  await expect(page.getByText('I’m on it.', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'End conversation', exact: true }).click();
+  await expect(page.getByText('Replying to Rhiza')).toBeVisible();
+  await expect(assistant).toHaveValue('rhiza');
+  expect(ended).toHaveLength(1);
+  expect(ended[0]).toMatch(/^[a-f0-9-]{36}$/);
+});
+
 test('a pairing link enrolls a browser without exposing gateway settings', async ({ page, request }) => {
   const { code } = await (await request.post('http://localhost:4185/test-pair')).json();
   await page.goto(`/#pair=${code}`);

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import { AssistantClient } from '@assistant/protocol/client';
-  import { httpsLink, isTerminal, pairingCodePattern, profileSchema, type AgentModel, type Approval, type ApprovalReply, type CommandInput, type Envelope, type SpeechCatalog, type ModularSettings, type OpenCodeInstance, type OpenCodeInstanceInput, type OpenCodeSession, type OpenCodeSessionHistory, type OpenCodeSessionPage, type OpenCodeSessionRef, type PairingCode, type Profile, type ProjectAgents, type ProviderInfo, type SpeechProviderInput, type Task } from '@assistant/protocol';
+  import { httpsLink, isTerminal, pairingCodePattern, profileSchema, type AgentModel, type Approval, type ApprovalReply, type CommandInput, type Envelope, type EventPayloads, type SpeechCatalog, type ModularSettings, type OpenCodeInstance, type OpenCodeInstanceInput, type OpenCodeSession, type OpenCodeSessionHistory, type OpenCodeSessionPage, type OpenCodeSessionRef, type PairingCode, type Profile, type ProjectAgents, type ProviderInfo, type SpeechProviderInput, type Task } from '@assistant/protocol';
   import Icon from './Icon.svelte';
   import Picker from './Picker.svelte';
   import SessionBrowser from './SessionBrowser.svelte';
@@ -12,6 +12,7 @@
   import ApprovalCard from './ApprovalCard.svelte';
   import TaskCard from './TaskCard.svelte';
   import { androidPhoneInputs, BrowserAudio } from './audio';
+  import { PlaybackQueue } from './playback-queue';
   import { createPlatform, type PlatformAdapter, type Theme } from './platform';
   import type { AssistantState, AudioFeatures } from './visualization';
 
@@ -21,6 +22,7 @@
   type ProfileItem = { id: string; profile: Profile };
   type Bootstrap = { defaultAgents?: Record<string, string>; defaultModels?: Record<string, AgentModel>; projectInstances?: Record<string, string>; instances?: OpenCodeInstance[]; deviceId: string; tasks: Task[]; profiles: ProfileItem[]; projects: string[]; providers: ProviderInfo[]; devices: Device[] };
   type Line = { id: string; speaker: 'assistant' | 'user'; text: string };
+  type ConversationView = { session: EventPayloads['session.started']; lines: Line[]; partial: string; approvals: Approval[]; working: boolean };
   const tokenKey = 'assistant.device-token';
   const speakerVolumeKey = 'assistant.speaker-volume';
   const defaultSpeakerVolume = 70;
@@ -130,6 +132,18 @@
   let taskFilter = $state<'all' | 'active' | 'completed'>('all');
   let client: AssistantClient | undefined;
   let player = $state.raw<BrowserAudio>();
+  let queuedPlayback = $state(false);
+  let replyTarget = $state<string>();
+  let waitingReplies = $state(0);
+  const conversations = new Map<string, ConversationView>();
+  let conversationProfiles = $state<Record<string, string>>({});
+  const playback = new PlaybackQueue({
+    send: (command) => client?.send(command) ?? false,
+    play: (samples, rate) => player?.play(samples, rate),
+    stop: () => player?.interrupt(),
+    changed: (target, waiting) => { replyTarget = target; waitingReplies = waiting; }
+  });
+  let replyName = $derived(profiles.find(({ id }) => id === conversationProfiles[replyTarget ?? ''])?.profile.name);
   let pending: string[] = [];
   let scrollPanel = $state<HTMLElement>();
   let startTimeout: ReturnType<typeof setTimeout> | undefined;
@@ -464,7 +478,10 @@
           if (next === 'disconnected') resetSession();
         },
         onEvent: applyEvent,
-        onAudio: (samples) => { if (!discardingAudio && !listening) player?.play(samples, currentProvider?.outputRate ?? 24_000); }
+        onAudio: (samples, playbackId) => {
+          if (playbackId) playback.audio(playbackId, samples);
+          else if (!queuedPlayback && !discardingAudio && !listening) player?.play(samples, currentProvider?.outputRate ?? 24_000);
+        }
       });
       client.connect();
     } catch (error) {
@@ -490,6 +507,61 @@
     else if (!busyProfiles.includes(id)) busyProfiles = [...busyProfiles, id];
   }
 
+  function showConversation(id: string) {
+    const entry = conversations.get(id);
+    if (currentConversation !== id) handoffEvent = '';
+    currentConversation = entry ? id : '';
+    active = Boolean(entry);
+    chosenSession = entry?.session.nativeSession;
+    nativeSessionId = entry?.session.nativeSessionId;
+    activeProvider = entry?.session.provider;
+    activeProfile = entry ? profiles.find(({ id }) => id === entry.session.profileId)?.profile : undefined;
+    lines = entry?.lines ?? [];
+    partial = entry?.partial ?? '';
+    conversationApprovals = entry?.approvals ?? [];
+    processing = entry?.working ?? false;
+  }
+
+  function startQueuedConversation(event: Envelope<'session.started'>) {
+    const id = event.conversationId;
+    if (!id) return;
+    const session = event.payload;
+    const sameHistory = chosenSession && chosenSession.id === session.nativeSession?.id && chosenSession.instanceId === session.nativeSession.instanceId;
+    if (!conversations.has(id)) conversations.set(id, { session, lines: sameHistory ? lines : [], partial: '', approvals: [], working: false });
+    else conversations.get(id)!.session = session;
+    if (session.profileId) {
+      conversationProfiles = { ...conversationProfiles, [id]: session.profileId };
+      rememberProfile(session.profileId);
+    }
+    queuedPlayback = true;
+    voice = session.audio;
+    showConversation(id);
+    playback.focus(id);
+    opening = false;
+    clearTimeout(startTimeout);
+    player?.inputRate(session.provider.inputRate);
+    if (session.handoff && session.nativeSession) {
+      handoffEvent = event.id;
+      void restoreHandoffHistory(session.nativeSession, event.id);
+    }
+    for (const text of pending.splice(0)) send({ type: 'input.text', text, conversationId: id });
+  }
+
+  function endQueuedConversation(id: string) {
+    if (!conversations.delete(id)) return;
+    const { [id]: removed, ...remaining } = conversationProfiles;
+    conversationProfiles = remaining;
+    playback.removeConversation(id);
+    if (!conversations.size && !opening) { resetSession(); return; }
+    if (currentConversation !== id) return;
+    const next = conversations.entries().next().value;
+    if (next) {
+      showConversation(next[0]);
+      if (next[1].session.profileId) rememberProfile(next[1].session.profileId);
+      if (!replyTarget) playback.focus(next[0]);
+    } else showConversation('');
+  }
+
   function applyEvent(event: Envelope, replaying: boolean) {
     if (event.type.startsWith('task.')) {
       const payload = event.payload as Task;
@@ -511,6 +583,7 @@
         if (replaying) break;
         setProfileBusy(event.payload.profileId, event.payload.deviceId !== deviceId);
         if (event.payload.deviceId !== deviceId) break;
+        if (event.payload.queuedPlayback) { startQueuedConversation(event); break; }
         if (currentConversation !== event.conversationId || event.payload.handoff) {
           const native = event.payload.nativeSession;
           if (event.payload.handoff || !native || native.id !== chosenSession?.id || native.instanceId !== chosenSession.instanceId) lines = [];
@@ -538,6 +611,7 @@
         if (replaying) break;
         setProfileBusy(event.payload.profileId, false);
         if (event.payload.deviceId === deviceId) {
+          if (queuedPlayback && event.conversationId) { endQueuedConversation(event.conversationId); break; }
           if (event.conversationId === endingConversation) {
             endingConversation = '';
             break;
@@ -547,39 +621,75 @@
         }
         break;
       case 'conversation.approvals':
-        if (!replaying && event.conversationId === currentConversation) conversationApprovals = event.payload.approvals;
+        if (!replaying) {
+          const entry = conversations.get(event.conversationId ?? '');
+          if (entry) entry.approvals = event.payload.approvals;
+          if (event.conversationId === currentConversation) conversationApprovals = event.payload.approvals;
+        }
         break;
       case 'conversation.working':
-        if (!replaying && event.conversationId === currentConversation) processing = event.payload.working;
+        if (!replaying) {
+          const entry = conversations.get(event.conversationId ?? '');
+          if (entry) entry.working = event.payload.working;
+          if (event.conversationId === currentConversation) processing = event.payload.working;
+        }
+        break;
+      case 'speech.queued': if (!replaying && queuedPlayback && conversations.has(event.payload.conversationId)) playback.add(event.payload); break;
+      case 'speech.removed': if (!replaying && queuedPlayback) playback.remove(event.payload.responseId); break;
+      case 'speech.output.ended': if (!replaying && queuedPlayback) playback.ended(event.payload.playbackId); break;
+      case 'speech.input.resolved':
+        if (!replaying && queuedPlayback) {
+          playback.inputResolved(event.payload.utteranceId, event.payload.accepted);
+          listening = playback.listening;
+        }
         break;
       case 'speech.started':
         if (!replaying) {
           listening = true;
           processing = false;
-          player?.interrupt();
+          if (queuedPlayback && event.conversationId && event.payload.utteranceId) playback.speechStarted(event.conversationId, event.payload.utteranceId);
+          else player?.interrupt();
         }
         break;
-      case 'speech.stopped': if (!replaying) { listening = false; processing = true; } break;
+      case 'speech.stopped':
+        if (!replaying) {
+          if (queuedPlayback && event.payload.utteranceId) {
+            playback.speechStopped(event.payload.utteranceId);
+            listening = playback.listening;
+          } else { listening = false; processing = true; }
+        }
+        break;
       case 'assistant.speaking': if (!replaying) { speaking = event.payload.speaking; if (speaking && !nativeSessionId) processing = false; } break;
       case 'assistant.interrupted':
-        if (!replaying) {
+        if (!replaying && !queuedPlayback) {
           speaking = false;
           partial = '';
           discardingAudio = false;
           player?.interrupt();
         }
         break;
-      case 'transcript.partial': if (!replaying) partial = event.payload.text; break;
+      case 'transcript.partial':
+        if (!replaying) {
+          const entry = conversations.get(event.conversationId ?? '');
+          if (entry) entry.partial = event.payload.text;
+          if (!queuedPlayback || event.conversationId === currentConversation) partial = event.payload.text;
+        }
+        break;
       case 'transcript.final':
-        if (!replaying && currentConversation && event.conversationId === currentConversation) {
-          lines = [...lines.slice(-179), { id: event.id, ...event.payload }];
-          partial = '';
-          if (event.payload.speaker === 'assistant' && !nativeSessionId) processing = false;
+        if (!replaying) {
+          const line = { id: event.id, ...event.payload };
+          const entry = conversations.get(event.conversationId ?? '');
+          if (entry) { entry.lines = [...entry.lines.slice(-179), line]; entry.partial = ''; }
+          if (currentConversation && event.conversationId === currentConversation) {
+            lines = entry?.lines ?? [...lines.slice(-179), line];
+            partial = '';
+            if (event.payload.speaker === 'assistant' && !nativeSessionId) processing = false;
+          }
         }
         break;
       case 'provider.status':
         if (event.payload.deviceId !== deviceId || replaying) break;
-        if (activeProvider) activeProvider = { ...activeProvider, available: event.payload.available };
+        if (activeProvider?.id === event.payload.provider) activeProvider = { ...activeProvider, available: event.payload.available };
         providers = providers.map((entry) => entry.id === event.payload.provider ? { ...entry, available: event.payload.available } : entry);
         if (!event.payload.available || event.payload.message) {
           processing = false;
@@ -597,14 +707,25 @@
       }
       case 'error':
         if (replaying) break;
-        if (event.payload.code === 'session.busy') { setProfileBusy(event.payload.profileId ?? profileId, true); resetSession(); }
-        if (event.payload.code === 'session.start_failed' && opening) resetSession();
+        if (event.payload.code === 'session.busy') {
+          setProfileBusy(event.payload.profileId ?? profileId, true);
+          if (queuedPlayback && conversations.size) { opening = false; clearTimeout(startTimeout); }
+          else resetSession();
+        }
+        if (event.payload.code === 'session.start_failed' && opening) {
+          if (queuedPlayback && conversations.size) { opening = false; clearTimeout(startTimeout); }
+          else resetSession();
+        }
         pageError = event.payload.message;
         break;
     }
   }
 
   function resetSession() {
+    playback.reset();
+    conversations.clear();
+    conversationProfiles = {};
+    queuedPlayback = false;
     player?.close();
     player = undefined;
     clearTimeout(startTimeout);
@@ -625,19 +746,24 @@
     return ok;
   }
 
-  async function openSession(withAudio: boolean, takeover = false, initialText?: string) {
+  async function openSession(withAudio: boolean, takeover = false, initialText?: string, preserve = false) {
     if (opening || !selected || !client || connection !== 'connected') return;
     if (!takeover && !active && needsSetup) { setupAssistant(); return; }
-    if (currentProvider?.location === 'cloud' && !window.confirm('Start a cloud voice session?')) return;
+    if (provider?.location === 'cloud' && !window.confirm('Start a cloud voice session?')) return;
     pageError = '';
     const enablingMic = active && withAudio && !voice && Boolean(nativeSessionId);
-    if (active && !enablingMic) endConversation();
+    if (active && !enablingMic && !preserve) endConversation();
     opening = true;
     try {
-      if (withAudio) {
-        player = new BrowserAudio((pcm) => { if (voice) client?.audio(pcm); }, (direction, pcm) => { audio = { ...audio, [direction]: pcm }; }, (value) => {
+      if (withAudio && !player) {
+        player = new BrowserAudio((pcm) => {
+          if (!voice) return;
+          const target = queuedPlayback ? playback.inputFrame(pcm) : undefined;
+          if (!queuedPlayback || target) client?.audio(pcm, target);
+        }, (direction, pcm) => { audio = { ...audio, [direction]: pcm }; }, (value) => {
           playing = value;
-          if (voice) client?.send({ type: 'audio.playback', playing: value });
+          if (queuedPlayback) { if (!value) playback.drained(); }
+          else if (voice) client?.send({ type: 'audio.playback', playing: value });
         });
         await player.start(inputDevice || undefined, outputDevice || undefined, isAndroid && !isWidget);
         if (player) void refreshAudioDevices();
@@ -645,13 +771,14 @@
       if (!opening) return;
       if (initialText) pending.push(initialText);
       const resume = !takeover && chosenSession ? { instanceId: chosenSession.instanceId, id: chosenSession.id } : undefined;
-      if (!send({ type: 'session.start', audio: withAudio, profileId, takeover, cloud: currentProvider?.location === 'cloud', resume })) {
+      if (!send({ type: 'session.start', audio: withAudio, profileId, takeover, cloud: provider?.location === 'cloud', resume,
+        ...(withAudio && provider?.defaults ? { queuedPlayback: true } : {}) })) {
         resetSession();
       } else {
         startTimeout = setTimeout(() => {
           if (!opening) return;
-          send({ type: 'session.end' });
-          resetSession();
+          if (preserve) opening = false;
+          else { send({ type: 'session.end' }); resetSession(); }
           pageError = 'The gateway did not start the conversation.';
         }, 28_000);
       }
@@ -673,13 +800,18 @@
 
   async function toggleVoice() {
     if (!token || connection !== 'connected') return;
-    if (opening || (active && voice)) endConversation();
-    else await openSession(true, busy);
+    if (queuedPlayback && active && voice && currentConversation && !opening) {
+      send({ type: 'session.end', conversationId: currentConversation });
+    } else if (opening || (active && voice)) endConversation();
+    else await openSession(true, busy, undefined, queuedPlayback);
   }
   function interruptPlayback() {
     if (!active) return;
-    discardingAudio = Boolean(send({ type: 'input.interrupt' }));
-    player?.interrupt();
+    if (queuedPlayback) playback.interrupt();
+    else {
+      discardingAudio = Boolean(send({ type: 'input.interrupt' }));
+      player?.interrupt();
+    }
     speaking = false;
     processing = false;
     partial = '';
@@ -697,11 +829,11 @@
     if (!value) return;
     pageError = '';
     if (active) {
-      if (send({ type: 'input.text', text: value })) { input = ''; processing = true; }
+      if (send({ type: 'input.text', text: value, conversationId: queuedPlayback ? currentConversation : undefined })) { input = ''; processing = true; }
     } else if (!opening && connection === 'connected') {
       if (needsSetup) { setupAssistant(); return; }
       input = '';
-      void openSession(false, false, value);
+      void openSession(queuedPlayback, false, value, queuedPlayback);
     }
   }
 
@@ -781,7 +913,16 @@
     } catch (error) { showError(error); }
   }
   function selectProfile(id: string) {
-    if (id === profileId) return;
+    if (id === profileId || opening) return;
+    const next = profiles.find((entry) => entry.id === id)?.profile;
+    if (queuedPlayback && providers.some((entry) => entry.id === next?.voice.provider && entry.defaults)) {
+      const found = [...conversations].find(([, entry]) => entry.session.profileId === id);
+      showConversation(found?.[0] ?? '');
+      rememberProfile(id);
+      if (found) playback.focus(found[0]);
+      else if (!busyProfiles.includes(id)) void openSession(true, false, undefined, true);
+      return;
+    }
     newConversation();
     rememberProfile(id);
   }
@@ -794,6 +935,12 @@
     chosenSession = undefined;
     lines = [];
     partial = '';
+  }
+  function clearTranscript() {
+    lines = [];
+    partial = '';
+    const entry = conversations.get(currentConversation);
+    if (entry) { entry.lines = []; entry.partial = ''; }
   }
   function compatibleProfiles(instanceId: string) {
     return profiles.filter(({ profile }) => providers.find((item) => item.id === profile.voice.provider)?.defaults &&
@@ -817,9 +964,25 @@
         line.speaker === lines[index].speaker && line.text === lines[index].text)) overlap--;
       chosenSession = native;
       lines = [...history, ...lines.slice(overlap)].slice(-180);
+      const entry = conversations.get(currentConversation);
+      if (entry) entry.lines = lines;
     } catch { /* The live conversation can continue without the transcript fetch. */ }
   }
   function chooseSession({ session, lines: history }: OpenCodeSessionHistory, profile: string) {
+    if (queuedPlayback) {
+      const found = [...conversations].find(([, entry]) => entry.session.nativeSession?.id === session.id &&
+        entry.session.nativeSession.instanceId === session.instanceId);
+      showConversation(found?.[0] ?? '');
+      chosenSession = session;
+      rememberProfile(profile);
+      if (found) playback.focus(found[0]);
+      else {
+        lines = history;
+        if (!busyProfiles.includes(profile)) void openSession(true, false, undefined, true);
+      }
+      go('overview');
+      return;
+    }
     if (!active || session.instanceId !== chosenSession?.instanceId || session.id !== chosenSession.id) {
       if (active || opening) endConversation();
       lines = history;
@@ -1016,7 +1179,9 @@
             style:--input-wave={selected?.appearance.inputColor} style:--output-wave={selected?.appearance.outputColor}>
             <div class="deck-heading">
               <div class="deck-kicker"><span class="live-light" class:live={voice && !muted}></span>
-                {voice ? muted ? 'Mic muted' : 'Mic live' : 'Mic off'}
+                <span>{voice ? muted ? 'Mic muted' : 'Mic live' : 'Mic off'}</span>
+                {#if replyName && voice && !muted}<span class="reply-target" title={`Replying to ${replyName}`}>Replying to {replyName}</span>{/if}
+                {#if waitingReplies}<span class="reply-count" aria-label={`${waitingReplies} responses queued`}>{waitingReplies} queued</span>{/if}
               </div>
               {#if compactVoiceLayout}{@render voiceRoute()}{:else}{@render voiceHeaderActions()}{/if}
             </div>
@@ -1059,7 +1224,7 @@
                 {@render sessionPicker(false)}
                 {#if lines.length}
                   <button class="text-button small clear-transcript" aria-label="Clear view" title="Clear view"
-                    onclick={() => { lines = []; partial = ''; }}>
+                    onclick={clearTranscript}>
                     <span>Clear view</span><Icon name="close" size={15} />
                   </button>
                 {/if}
@@ -1073,7 +1238,8 @@
               {/each}
               {#if partial}<div class="line partial" aria-hidden="true"><strong>Assistant</strong><p>{partial}</p></div>{/if}
               {#each conversationApprovals as approval (approval.id)}
-                <ApprovalCard {approval} onAnswer={(approvalId, reply) => send({ type: 'conversation.approval.answer', approvalId, reply })} />
+                <ApprovalCard {approval} onAnswer={(approvalId, reply) => send({ type: 'conversation.approval.answer', approvalId, reply,
+                  conversationId: queuedPlayback ? currentConversation : undefined })} />
               {/each}
               {#if !lines.length && !partial && !conversationApprovals.length}
                 <div class="empty-transcript"><Icon name="chat" size={25}/><p>Your conversation appears here as you speak or type.</p></div>

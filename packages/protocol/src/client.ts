@@ -1,9 +1,9 @@
-import { decodeAudio, encodeAudio, stream, type CommandInput, type Envelope } from './index';
+import { decodeAudio, decodeRoutedAudio, encodeAudio, encodeRoutedAudio, stream, type CommandInput, type Envelope } from './index';
 
 export interface ClientOptions {
   token: string; cursor?: { instanceId: string; seq: number };
   onEvent(event: Envelope, replaying: boolean): void;
-  onAudio(samples: Int16Array): void;
+  onAudio(samples: Int16Array, playbackId?: string): void;
   onConnection(state: 'connecting' | 'connected' | 'disconnected' | 'unpaired'): void;
   onCursor?(cursor: { instanceId: string; seq: number }): void;
 }
@@ -31,8 +31,13 @@ export class AssistantClient {
     ws.onmessage = ({ data }) => {
       if (this.closed || this.ws !== ws) return;
       if (data instanceof ArrayBuffer) {
-        const pcm = decodeAudio(data, stream.output);
-        if (this.ready && pcm) this.options.onAudio(pcm);
+        if (!this.ready) return;
+        const queued = decodeRoutedAudio(data, stream.queuedOutput);
+        if (queued) this.options.onAudio(queued.pcm, queued.id);
+        else {
+          const pcm = decodeAudio(data, stream.output);
+          if (pcm) this.options.onAudio(pcm);
+        }
         return;
       }
       let event: Envelope;
@@ -70,9 +75,9 @@ export class AssistantClient {
     this.ws.send(JSON.stringify({ v: 1, ...command }));
     return true;
   }
-  audio(frame: Int16Array) {
+  audio(frame: Int16Array, conversationId?: string) {
     if (this.ready && this.ws?.readyState === WebSocket.OPEN && this.ws.bufferedAmount < 192_000) {
-      this.ws.send(encodeAudio(stream.input, frame));
+      this.ws.send(conversationId ? encodeRoutedAudio(stream.routedInput, conversationId, frame) : encodeAudio(stream.input, frame));
     }
   }
   close() {

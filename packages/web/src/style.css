@@ -104,6 +104,9 @@ svg { flex: none; }
   color: var(--signal-sub); font: 500 11px var(--mono); text-transform: uppercase; letter-spacing: .12em;
 }
 .deck-kicker { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+.deck-kicker:has(.reply-target) { min-width: 0; flex-wrap: wrap; padding-block: 4px; row-gap: 3px; }
+.reply-target { max-width: 100%; overflow: hidden; text-overflow: ellipsis; text-transform: none; letter-spacing: 0; }
+.reply-count { text-transform: none; letter-spacing: 0; }
 .deck-actions, .transcript-actions { display: flex; align-items: center; gap: 6px; min-width: 0; margin-inline-start: auto; }
 .assistant-picker, button.assistant-picker { width: auto; max-width: min(100%, 190px); min-width: 0; padding: 4px 7px; font-size: 12px; text-overflow: ellipsis; }
 .deck-actions .assistant-picker { color: var(--signal-ink); border-color: var(--signal-line); background: var(--signal); }

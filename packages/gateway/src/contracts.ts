@@ -6,6 +6,11 @@ export interface VoiceSessionConfig {
   currentProfile?: () => Profile;
   audio: boolean;
   conversation?: AgentConversation;
+  queuedPlayback?: boolean;
+}
+export interface SpeechResponse {
+  id: string;
+  play(signal: AbortSignal, output: (pcm: Int16Array) => Promise<void>): Promise<void>;
 }
 export interface ContextUpdate {
   summary?: string;
@@ -14,8 +19,10 @@ export interface ContextUpdate {
 }
 export type VoiceEvent =
   | { type: 'audio'; pcm: Int16Array }
-  | { type: 'speech'; speaking: boolean }
+  | { type: 'speech'; speaking: boolean; utteranceId?: string }
   | { type: 'speaking'; speaking: boolean }
+  | { type: 'speech.response'; response: SpeechResponse }
+  | { type: 'speech.input.transcribed'; utteranceId: string; text: string }
   | { type: 'interrupted' }
   | { type: 'working'; working: boolean }
   | { type: 'conversation.approvals'; approvals: Approval[] }
@@ -30,7 +37,8 @@ export interface VoiceProvider {
 }
 export interface VoiceSession {
   setAudio?(enabled: boolean): Promise<void>;
-  resetInput?(): void;
+  setQueuedPlayback?(enabled: boolean): void;
+  resetInput?(discardPending?: boolean): void;
   sendAudio(frame: Int16Array, playbackActive?: boolean): void;
   sendText(text: string): void;
   inject?(update: ContextUpdate): void;

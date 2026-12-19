@@ -6,7 +6,7 @@ import { createGateway } from '../packages/gateway/src/main';
 import { configureGateway, gatewayConfig, loadConfig, standaloneConfig, type Config } from '../packages/gateway/src/config';
 import { Store } from '../packages/gateway/src/store';
 import { openVad } from '../packages/gateway/src/providers/audio';
-import { encodeAudio, stream, type OpenCodeSessionHistory, type OpenCodeSessionPage } from '../packages/protocol/src/index';
+import { decodeRoutedAudio, encodeAudio, encodeRoutedAudio, stream, type OpenCodeSessionHistory, type OpenCodeSessionPage } from '../packages/protocol/src/index';
 import { TestSocket } from './socket';
 import { openCodeFixture } from './opencode-fixture';
 
@@ -633,6 +633,86 @@ test('routes profiles to distinct OpenCode instances and keeps one native sessio
     await Promise.all([april.server.stop(true), second.server.stop(true)]);
   }
 }, 20_000);
+
+test('queues speech on two native conversations and takes over only the selected profile', async () => {
+  const native = openCodeFixture('native');
+  const stt = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => Response.json({ text: 'Spoken follow-up for April' }) });
+  await gateway.close();
+  store = new Store(dbPath);
+  const first = store.profile('default')!;
+  const endpoint = { url: native.server.url.href, model: 'speech' };
+  config.agents.native = { type: 'opencode', url: native.server.url.href, username: 'opencode' };
+  config.projects[first.delegation.defaultProject] = { adapter: 'native' };
+  config.voice.providers.lab = { type: 'modular', stt: { ...endpoint, url: stt.url.href }, tts: endpoint,
+    voices: ['april', 'rhiza'], endSilenceMs: 480, minSpeechMs: 160 };
+  store.saveProfile('default', { ...first, name: 'April', voice: { provider: 'lab', voice: 'april' } });
+  store.saveProfile('rhiza', { ...first, name: 'Rhiza', voice: { provider: 'lab', voice: 'rhiza' } });
+  gateway = createGateway(config, store, { hostname: '127.0.0.1', port: 0, webRoot });
+  try {
+    const desktop = connect(pair('Desktop').token);
+    await desktop.wait('replay.ready');
+    desktop.send({ type: 'session.start', audio: true, queuedPlayback: true });
+    const april = await desktop.wait('session.started', (event) => event.payload.profileId === 'default');
+    desktop.send({ type: 'input.text', conversationId: april.conversationId, text: 'Check the fixture' });
+    const acknowledgment = await desktop.wait('speech.queued', (event) => event.payload.conversationId === april.conversationId);
+    desktop.send({ type: 'session.start', audio: true, profileId: 'rhiza', queuedPlayback: true });
+    const rhiza = await desktop.wait('session.started', (event) => event.payload.profileId === 'rhiza');
+    desktop.send({ type: 'input.text', conversationId: rhiza.conversationId, text: 'Rhiza reply' });
+    const rhizaSpeech = await desktop.wait('speech.queued', (event) => event.payload.conversationId === rhiza.conversationId);
+    expect(native.speech).toHaveLength(0);
+    expect(native.sessions.get(april.payload.nativeSessionId!)?.pending?.text).toBe('Check the fixture');
+
+    const frames: string[] = [];
+    desktop.onAudio = (buffer) => { frames.push(decodeRoutedAudio(buffer, stream.queuedOutput)?.id ?? 'legacy'); };
+    const firstPlayback = crypto.randomUUID();
+    const blockedPlayback = crypto.randomUUID();
+    desktop.send({ type: 'speech.play', responseId: acknowledgment.payload.responseId, playbackId: firstPlayback });
+    desktop.send({ type: 'speech.play', responseId: rhizaSpeech.payload.responseId, playbackId: blockedPlayback });
+    await desktop.wait('speech.output.ended', (event) => event.payload.playbackId === blockedPlayback);
+    await desktop.wait('speech.output.ended', (event) => event.payload.playbackId === firstPlayback);
+    expect(frames).toEqual([firstPlayback]);
+    expect(native.speech.map(({ voice }) => voice)).toEqual(['april']);
+    desktop.send({ type: 'speech.release', playbackId: firstPlayback });
+    const nextPlayback = crypto.randomUUID();
+    desktop.send({ type: 'speech.play', responseId: rhizaSpeech.payload.responseId, playbackId: nextPlayback });
+    await desktop.wait('speech.output.ended', (event) => event.payload.playbackId === nextPlayback);
+    expect(frames).toEqual([firstPlayback, nextPlayback]);
+    expect(native.speech.map(({ voice }) => voice)).toEqual(['april', 'rhiza']);
+
+    native.finishReply(april.payload.nativeSessionId!, 'The background work is complete.');
+    const summary = await desktop.wait('speech.queued', (event) => event.payload.conversationId === april.conversationId &&
+      event.payload.responseId !== acknowledgment.payload.responseId);
+
+    // Feed the beginning of the bundled 24 kHz reference through the real
+    // voice detector at 16 kHz. Even if the next packets select Rhiza, the
+    // already-started utterance belongs to April.
+    const reference = new DataView(await Bun.file('packages/desktop/voices/alba.wav').arrayBuffer());
+    for (let offset = 0; offset < 24_000; offset += 320) {
+      const pcm = Int16Array.from({ length: 320 }, (_, index) => reference.getInt16(44 + 2 * Math.floor((offset + index) * 1.5), true));
+      desktop.socket.send(encodeRoutedAudio(stream.routedInput, april.conversationId!, pcm));
+    }
+    await desktop.wait('speech.started', (event) => event.conversationId === april.conversationId);
+    for (let sent = 0; sent < 30; sent++) desktop.socket.send(encodeRoutedAudio(stream.routedInput, rhiza.conversationId!, new Int16Array(320)));
+    await desktop.wait('speech.input.resolved', (event) => event.conversationId === april.conversationId && event.payload.accepted);
+    await desktop.wait('transcript.final', (event) => event.conversationId === april.conversationId && event.payload.text === 'native: Spoken follow-up for April');
+    expect(native.prompts.at(-1)?.sessionID).toBe(april.payload.nativeSessionId!);
+
+    const other = connect(pair('Phone').token);
+    expect((await other.wait('replay.ready')).payload.busyProfiles).toEqual(['default', 'rhiza']);
+    other.send({ type: 'session.start', takeover: true, audio: true, queuedPlayback: true });
+    const takeover = await other.wait('session.started', (event) => event.payload.handoff === true);
+    expect(takeover.payload.nativeSessionId).toBe(april.payload.nativeSessionId);
+    await desktop.wait('speech.removed', (event) => event.payload.responseId === summary.payload.responseId);
+    desktop.send({ type: 'speech.release', playbackId: nextPlayback });
+    desktop.send({ type: 'input.text', conversationId: rhiza.conversationId, text: 'Continue with Rhiza' });
+    await desktop.wait('transcript.final', (event) => event.conversationId === rhiza.conversationId && event.payload.text === 'native: Continue with Rhiza');
+    expect(native.prompts.at(-1)?.sessionID).toBe(rhiza.payload.nativeSessionId!);
+    expect(native.interruptions).toHaveLength(0);
+  } finally {
+    await gateway.sessions.close('test ended');
+    await Promise.all([native.server.stop(true), stt.stop(true)]);
+  }
+}, 15_000);
 
 test('barge-in clears buffered playback and sends transcribed corrections to the same conversation', async () => {
   const { ModularSession } = await import('../packages/gateway/src/providers/modular');
