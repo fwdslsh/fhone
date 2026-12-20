@@ -652,6 +652,12 @@ test('recognizes direct address, aliases, and switch requests without routing me
   ];
   expect(assistantAddress('Hey Riza, read the latest update.', assistants))
     .toEqual({ kind: 'addressed', id: 'rhiza', text: 'read the latest update.' });
+  expect(assistantAddress('And Riza, check the next task.', assistants))
+    .toEqual({ kind: 'addressed', id: 'rhiza', text: 'check the next task.' });
+  expect(assistantAddress('Okay, switch to Rhiza.', assistants))
+    .toEqual({ kind: 'addressed', id: 'rhiza', text: '' });
+  expect(assistantAddress('Now April, check this.', [...assistants, { id: 'now-april', profile: { name: 'Now April' } }]))
+    .toEqual({ kind: 'addressed', id: 'now-april', text: 'check this.' });
   expect(assistantAddress('April Support can you help?', assistants))
     .toEqual({ kind: 'addressed', id: 'support', text: 'can you help?' });
   expect(assistantAddress('What changed, April?', assistants))
@@ -661,6 +667,8 @@ test('recognizes direct address, aliases, and switch requests without routing me
   expect(assistantAddress('April and Rhiza, check the build.', assistants)).toEqual({ kind: 'ambiguous' });
   expect(assistantAddress('April, can you check this, Rhiza?', assistants)).toEqual({ kind: 'ambiguous' });
   expect(assistantAddress('April is the deadline.', assistants)).toBeUndefined();
+  expect(assistantAddress('And April is the deadline.', assistants)).toBeUndefined();
+  expect(assistantAddress('So what did Rhiza say?', assistants)).toBeUndefined();
   expect(assistantAddress('Hey, April is the deadline.', assistants)).toBeUndefined();
   expect(assistantAddress('What did April say?', assistants)).toBeUndefined();
   expect(assistantAddress('April, check this.', [...assistants, { id: 'second-april', profile: { name: 'April' } }]))
@@ -684,7 +692,7 @@ test('routes a spoken address to the named assistant, reuses its native session,
   config.voice.providers.lab = { type: 'modular', stt: { ...tts, url: stt.url.href }, tts,
     voices: ['april', 'rhiza'], endSilenceMs: 480, minSpeechMs: 160 };
   store.saveProfile('default', { ...profile, name: 'April', voice: { provider: 'lab', voice: 'april' } });
-  store.saveProfile('rhiza', { ...profile, name: 'Rhiza', spokenName: 'Riza', voice: { provider: 'lab', voice: 'rhiza' } });
+  store.saveProfile('rhiza', { ...profile, name: 'Rhiza', spokenName: 'Ryza', voice: { provider: 'lab', voice: 'rhiza' } });
   gateway = createGateway(config, store, { hostname: '127.0.0.1', port: 0, webRoot });
   try {
     const desktop = connect(pair('Desktop').token);
@@ -712,7 +720,7 @@ test('routes a spoken address to the named assistant, reuses its native session,
       for (let count = 0; count < 30; count++) desktop.socket.send(encodeRoutedAudio(stream.routedInput, conversationId, silence));
       return desktop.wait('speech.input.resolved', (event) => event.payload.utteranceId === onset.payload.utteranceId);
     };
-    const switched = await speak(april.conversationId!, 'Hey Riza, check the latest update.');
+    const switched = await speak(april.conversationId!, 'And Ryza, check the latest update.');
     const resumed = await desktop.wait('session.started', (event) => event.payload.profileId === 'rhiza' && event.seq > rhiza.seq);
     expect(switched.payload).toMatchObject({ accepted: true, targetConversationId: resumed.conversationId });
     expect(resumed.payload.nativeSessionId).toBe(rhiza.payload.nativeSessionId);
