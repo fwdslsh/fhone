@@ -171,6 +171,42 @@ async function ready(url) {
 
 const fholdSource = 'https://github.com/fwdslsh/fhold';
 const dockerId = /^[a-f0-9]{64}$/;
+// Read the active plugin config and keep OpenCode credentials inside the Assistant.
+const fholdPluginCommand = `
+  import { readFile } from 'node:fs/promises';
+  import { isAbsolute, join } from 'node:path';
+  const readJson = async path => JSON.parse(await readFile(path, 'utf8'));
+  const config = await readJson(process.env.OPENCODE_CONFIG);
+  const [action, expectedOrigin] = process.argv.slice(1);
+  for (const { package: installed, options } of config.plugins ?? []) {
+    if (typeof installed !== 'string' || !isAbsolute(installed) || options?.port !== 4174) continue;
+    const manifest = await readJson(join(installed, 'package.json')).catch(() => null);
+    const rpc = { 'fhone-opencode-plugin': 'fhone', 'converse-opencode-plugin': 'converse' }[manifest?.name];
+    if (rpc !== 'fhone' && rpc !== 'converse') continue;
+    const origin = new URL(options.publicOrigin);
+    if (origin.protocol !== 'https:' || origin.href !== origin.origin + '/') continue;
+    if (action === 'origin') {
+      console.log(origin.origin);
+      process.exit(0);
+    }
+    if (action !== 'pair' || expectedOrigin !== origin.origin) break;
+    const port = Number(process.env.OPENCODE_PORT ?? '4096');
+    if (!Number.isInteger(port) || port < 1 || port > 65535) break;
+    const password = process.env.OPENCODE_SERVER_PASSWORD ||
+      (await readFile(process.env.OPENCODE_SERVER_PASSWORD_FILE, 'utf8')).replace(/[\\r\\n]/g, '');
+    if (!password) break;
+    const response = await fetch('http://127.0.0.1:' + port + '/api/rpc/' + rpc + '/pair', {
+      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5000),
+      headers: { authorization: 'Basic ' + Buffer.from('opencode:' + password).toString('base64'), 'content-type': 'application/json' },
+      body: '{}'
+    });
+    if (!response.ok) break;
+    const { output } = await response.json();
+    console.log(JSON.stringify({ code: output.code, expires: output.expires, url: output.url, pairUrl: output.pairUrl }));
+    process.exit(0);
+  }
+  process.exit(1);
+`;
 const fholdInspect = [
   '{{json .Id}}', '{{json .State.Running}}', '{{json (index .Config.Labels "org.opencontainers.image.source")}}',
   '{{json (index .Config.Labels "com.docker.compose.service")}}', '{{json (index .Config.Labels "com.docker.compose.project")}}',
@@ -231,21 +267,37 @@ async function canEnableFhold(fhold, home) {
   }
 }
 
+function fholdPlugin(docker, id, action, ...args) {
+  return docker(['exec', id, 'bun', '-e', fholdPluginCommand, action, ...args], { timeout: 8000 });
+}
+
+async function fholdNetworkOrigin(docker, id) {
+  try {
+    const origin = await fholdPlugin(docker, id, 'origin');
+    const url = new URL(origin);
+    if (url.protocol !== 'https:' || url.origin !== origin) return;
+    const response = await fetch(new URL('/readyz', url), { signal: AbortSignal.timeout(2500), redirect: 'error' });
+    if (response.ok && (await response.json()).ok === true) return origin;
+  } catch { /* The gateway can still be paired manually. */ }
+}
+
 export async function findFholdGateways() {
   const { docker, fhold } = await localDocker();
-  return Promise.all((await runningFhold(docker)).map(async ({ id, name, home, origin, published }) => ({
-    id, name, origin, state: origin ? (await ready(origin) ? 'ready' : 'unavailable') : published ? 'published' : 'disabled',
-    canEnable: !published && await canEnableFhold(fhold, home)
-  })));
+  return Promise.all((await runningFhold(docker)).map(async ({ id, name, home, origin, published }) => {
+    const networkOrigin = published && !origin ? await fholdNetworkOrigin(docker, id) : undefined;
+    const reachable = networkOrigin !== undefined || (origin && await ready(origin));
+    return {
+      id, name, origin: networkOrigin ?? origin,
+      state: reachable ? 'ready' : origin ? 'unavailable' : published ? 'published' : 'disabled',
+      canEnable: !published && await canEnableFhold(fhold, home)
+    };
+  }));
 }
 
 export async function pairFholdGateway(id, confirmEnable) {
   if (typeof id !== 'string' || !dockerId.test(id)) throw new Error('Choose a running fHold Assistant.');
   const { docker, fhold } = await localDocker();
   let [assistant] = await inspectFhold(docker, [id]);
-  if (assistant?.published && !assistant.origin) {
-    throw new Error('This fHold gateway is published on a network address. Use its HTTPS pairing link or saved HTTPS address.');
-  }
   if (assistant && !assistant.published && confirmEnable) {
     const { home, name } = assistant;
     if (!await canEnableFhold(fhold, home)) {
@@ -262,19 +314,26 @@ export async function pairFholdGateway(id, confirmEnable) {
       while (Date.now() < deadline && !await ready(assistant.origin)) await delay(350);
     }
   }
-  if (!assistant?.origin || !await ready(assistant.origin)) {
+  const network = assistant?.published && !assistant.origin;
+  const origin = network ? await fholdNetworkOrigin(docker, id) : assistant?.origin;
+  if (network && !origin) {
+    throw new Error('Could not reach this fHold gateway at its configured HTTPS address. Use a pairing link or saved address.');
+  }
+  if (!origin || (!network && !await ready(origin))) {
     throw new Error('This fHold gateway is unavailable. Check it in fHold Admin and try again.');
   }
-  const output = await docker(['exec', assistant.id, 'fhold-fhone-pair'], {
-    timeout: 12_000, progress: 'fHold could not issue a pairing code. Check that its fhone gateway is enabled.'
-  });
   let paired;
   try {
-    paired = pairing(JSON.parse(output));
+    const output = network ? await fholdPlugin(docker, id, 'pair', origin)
+      : await docker(['exec', assistant.id, 'fhold-fhone-pair'], { timeout: 12_000 });
+    const invitation = JSON.parse(output);
+    // Older plugins return a setup link only. Desktop enrollment uses the code directly.
+    invitation.pairUrl ??= new URL('/#pair=' + invitation.code, invitation.url).href;
+    paired = pairing(invitation);
   } catch {
-    throw new Error('fHold returned an invalid pairing link. Check the gateway in fHold Admin.');
+    throw new Error('fHold could not issue a valid pairing code. Check the gateway in fHold Admin.');
   }
-  if (new URL(paired.url).origin !== assistant.origin || paired.expires <= Date.now()) {
+  if (new URL(paired.url).origin !== origin || paired.expires <= Date.now()) {
     throw new Error('fHold returned an unexpected pairing link. Check the gateway in fHold Admin.');
   }
   return paired;
