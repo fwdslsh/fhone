@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { constants } from 'node:fs';
 import { access, cp, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { delimiter, isAbsolute, join } from 'node:path';
+import { delimiter, dirname, isAbsolute, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 
@@ -13,7 +13,7 @@ const pairPattern = /^[0-9a-f]{10}$/i;
 function toolEnvironment() {
   if (process.platform === 'win32') return process.env;
   const home = homedir();
-  const paths = [join(home, '.opencode/bin'), join(home, '.bun/bin'), join(home, '.docker/bin'), '/usr/local/bin'];
+  const paths = [join(home, '.opencode/bin'), join(home, '.bun/bin'), join(home, '.docker/bin'), join(home, '.local/bin'), '/usr/local/bin'];
   if (process.platform === 'darwin') paths.push('/opt/homebrew/bin', '/Applications/Docker.app/Contents/Resources/bin');
   return { ...process.env, PATH: [process.env.PATH, ...paths].filter(Boolean).join(delimiter) };
 }
@@ -167,6 +167,176 @@ async function ready(url) {
   } catch {
     return false;
   }
+}
+
+const fholdSource = 'https://github.com/fwdslsh/fhold';
+const dockerId = /^[a-f0-9]{64}$/;
+// Read the active plugin config and keep OpenCode credentials inside the Assistant.
+const fholdPluginCommand = `
+  import { readFile } from 'node:fs/promises';
+  import { isAbsolute, join } from 'node:path';
+  const readJson = async path => JSON.parse(await readFile(path, 'utf8'));
+  const config = await readJson(process.env.OPENCODE_CONFIG);
+  const [action, expectedOrigin] = process.argv.slice(1);
+  for (const { package: installed, options } of config.plugins ?? []) {
+    if (typeof installed !== 'string' || !isAbsolute(installed) || options?.port !== 4174) continue;
+    const manifest = await readJson(join(installed, 'package.json')).catch(() => null);
+    const rpc = { 'fhone-opencode-plugin': 'fhone', 'converse-opencode-plugin': 'converse' }[manifest?.name];
+    if (rpc !== 'fhone' && rpc !== 'converse') continue;
+    const origin = new URL(options.publicOrigin);
+    if (origin.protocol !== 'https:' || origin.href !== origin.origin + '/') continue;
+    if (action === 'origin') {
+      console.log(origin.origin);
+      process.exit(0);
+    }
+    if (action !== 'pair' || expectedOrigin !== origin.origin) break;
+    const port = Number(process.env.OPENCODE_PORT ?? '4096');
+    if (!Number.isInteger(port) || port < 1 || port > 65535) break;
+    const password = process.env.OPENCODE_SERVER_PASSWORD ||
+      (await readFile(process.env.OPENCODE_SERVER_PASSWORD_FILE, 'utf8')).replace(/[\\r\\n]/g, '');
+    if (!password) break;
+    const response = await fetch('http://127.0.0.1:' + port + '/api/rpc/' + rpc + '/pair', {
+      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5000),
+      headers: { authorization: 'Basic ' + Buffer.from('opencode:' + password).toString('base64'), 'content-type': 'application/json' },
+      body: '{}'
+    });
+    if (!response.ok) break;
+    const { output } = await response.json();
+    console.log(JSON.stringify({ code: output.code, expires: output.expires, url: output.url, pairUrl: output.pairUrl }));
+    process.exit(0);
+  }
+  process.exit(1);
+`;
+const fholdInspect = [
+  '{{json .Id}}', '{{json .State.Running}}', '{{json (index .Config.Labels "org.opencontainers.image.source")}}',
+  '{{json (index .Config.Labels "com.docker.compose.service")}}', '{{json (index .Config.Labels "com.docker.compose.project")}}',
+  '{{json (index .NetworkSettings.Ports "4174/tcp")}}', '{{json (index .Config.Labels "com.docker.compose.project.working_dir")}}'
+].join(',');
+
+async function localDocker() {
+  const check = { timeout: 5_000 };
+  const context = process.env.DOCKER_CONTEXT || (!process.env.DOCKER_HOST
+    ? await run('docker', ['context', 'show'], check) : '');
+  const host = context ? await run('docker', ['context', 'inspect', '--format', '{{.Endpoints.docker.Host}}', context], check)
+    : process.env.DOCKER_HOST;
+  if (!/^(unix|npipe):\/\/./.test(host ?? '')) {
+    throw new Error('Choose a local Docker context to find fHold on this computer.');
+  }
+  const target = context ? ['--context', context] : ['--host', host];
+  const env = { ...toolEnvironment(), DOCKER_HOST: host };
+  delete env.DOCKER_CONTEXT;
+  delete env.FH_DOCKER_BIN;
+  return {
+    docker: (args, options) => run('docker', [...target, ...args], { ...check, ...options }),
+    fhold: (home, args, options) => run('fhold', ['--name', home, 'config', 'fhone', ...args], { ...check, ...options, env })
+  };
+}
+
+async function inspectFhold(docker, ids) {
+  const output = await docker(['inspect', '--type', 'container', '--format', `[${fholdInspect}]`, ...ids]);
+  return output.split('\n').flatMap(line => {
+    const [id, running, source, service, name, ports, stack] = JSON.parse(line);
+    if (!ids.includes(id) || !running || source !== fholdSource || service !== 'assistant' || !name) return [];
+    const binding = ports?.find(entry => entry.HostIp === '127.0.0.1' && /^\d{1,5}$/.test(entry.HostPort));
+    const port = Number(binding?.HostPort);
+    const home = typeof stack === 'string' && isAbsolute(stack) && stack.endsWith('/system/stack') ? dirname(dirname(stack)) : undefined;
+    const origin = port > 0 && port <= 65535 ? `http://127.0.0.1:${port}` : undefined;
+    return [{ id, name, home, origin, published: Boolean(ports?.length) }];
+  });
+}
+
+async function runningFhold(docker) {
+  const listed = await docker(['ps', '--no-trunc', '--format', '{{.ID}}',
+    '--filter', `label=org.opencontainers.image.source=${fholdSource}`, '--filter', 'label=com.docker.compose.service=assistant'], {
+    diagnose: stderr => permissionIssue.test(stderr)
+      ? 'Docker denied access. Check this account’s Docker permissions and try again.'
+      : 'Could not reach Docker. Start Docker and try again.'
+  });
+  const ids = listed.split('\n').filter(id => dockerId.test(id));
+  if (!ids.length) return [];
+  return (await inspectFhold(docker, ids)).sort((a, b) => a.name.localeCompare(b.name));
+}
+
+async function canEnableFhold(fhold, home) {
+  if (!home) return false;
+  try {
+    const { port } = JSON.parse(await fhold(home, []));
+    return port === null || Number.isInteger(port);
+  } catch {
+    return false;
+  }
+}
+
+function fholdPlugin(docker, id, action, ...args) {
+  return docker(['exec', id, 'bun', '-e', fholdPluginCommand, action, ...args], { timeout: 8000 });
+}
+
+async function fholdNetworkOrigin(docker, id) {
+  try {
+    const origin = await fholdPlugin(docker, id, 'origin');
+    const url = new URL(origin);
+    if (url.protocol !== 'https:' || url.origin !== origin) return;
+    const response = await fetch(new URL('/readyz', url), { signal: AbortSignal.timeout(2500), redirect: 'error' });
+    if (response.ok && (await response.json()).ok === true) return origin;
+  } catch { /* The gateway can still be paired manually. */ }
+}
+
+export async function findFholdGateways() {
+  const { docker, fhold } = await localDocker();
+  return Promise.all((await runningFhold(docker)).map(async ({ id, name, home, origin, published }) => {
+    const networkOrigin = published && !origin ? await fholdNetworkOrigin(docker, id) : undefined;
+    const reachable = networkOrigin !== undefined || (origin && await ready(origin));
+    return {
+      id, name, origin: networkOrigin ?? origin,
+      state: reachable ? 'ready' : origin ? 'unavailable' : published ? 'published' : 'disabled',
+      canEnable: !published && await canEnableFhold(fhold, home)
+    };
+  }));
+}
+
+export async function pairFholdGateway(id, confirmEnable) {
+  if (typeof id !== 'string' || !dockerId.test(id)) throw new Error('Choose a running fHold Assistant.');
+  const { docker, fhold } = await localDocker();
+  let [assistant] = await inspectFhold(docker, [id]);
+  if (assistant && !assistant.published && confirmEnable) {
+    const { home, name } = assistant;
+    if (!await canEnableFhold(fhold, home)) {
+      throw new Error('Install a compatible fHold CLI or enable the gateway in fHold Admin.');
+    }
+    if (!await confirmEnable(name)) return;
+    await fhold(home, ['--enable', '--container', id, '--confirm'], {
+      timeout: 120_000,
+      progress: 'fHold could not enable the gateway. Check the Assistant in fHold Admin, then try again.'
+    });
+    assistant = (await runningFhold(docker)).find(candidate => candidate.home === home && candidate.name === name);
+    if (assistant?.origin) {
+      const deadline = Date.now() + 15_000;
+      while (Date.now() < deadline && !await ready(assistant.origin)) await delay(350);
+    }
+  }
+  const network = assistant?.published && !assistant.origin;
+  const origin = network ? await fholdNetworkOrigin(docker, id) : assistant?.origin;
+  if (network && !origin) {
+    throw new Error('Could not reach this fHold gateway at its configured HTTPS address. Use a pairing link or saved address.');
+  }
+  if (!origin || (!network && !await ready(origin))) {
+    throw new Error('This fHold gateway is unavailable. Check it in fHold Admin and try again.');
+  }
+  let paired;
+  try {
+    const output = network ? await fholdPlugin(docker, id, 'pair', origin)
+      : await docker(['exec', assistant.id, 'fhold-fhone-pair'], { timeout: 12_000 });
+    const invitation = JSON.parse(output);
+    // Older plugins return a setup link only. Desktop enrollment uses the code directly.
+    invitation.pairUrl ??= new URL('/#pair=' + invitation.code, invitation.url).href;
+    paired = pairing(invitation);
+  } catch {
+    throw new Error('fHold could not issue a valid pairing code. Check the gateway in fHold Admin.');
+  }
+  if (new URL(paired.url).origin !== origin || paired.expires <= Date.now()) {
+    throw new Error('fHold returned an unexpected pairing link. Check the gateway in fHold Admin.');
+  }
+  return paired;
 }
 
 async function dockerCompose(options) {

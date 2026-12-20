@@ -335,7 +335,7 @@ function openSetupLink(instance) {
 }
 
 async function start() {
-  const { checkRequirements, checkServices, installWidget, provision, startLocalOpenCode } = await provisioner;
+  const { checkRequirements, checkServices, findFholdGateways, installWidget, pairFholdGateway, provision, startLocalOpenCode } = await provisioner;
   app.userAgentFallback += ` FhoneDesktop/${app.getVersion()}`;
   if (isMac) void app.dock?.hide();
   if (process.platform === 'win32') app.setAppUserModelId('dev.fwdslsh.fhone.desktop');
@@ -437,6 +437,16 @@ async function start() {
     setupConnection = undefined;
     setupKeys = undefined;
     setupPreviewResult = undefined;
+    if (mode === 'fhold' && !setupInstance) {
+      try {
+        const assistants = await findFholdGateways();
+        const ok = assistants.some(({ state, canEnable }) => state === 'ready' || canEnable);
+        return { ok, assistants, message: assistants.length ? ''
+          : 'No running fHold Assistants were found on this computer.' };
+      } catch (error) {
+        return { ok: false, assistants: [], message: error.message };
+      }
+    }
     if (mode === 'opencode-remote' && !setupInstance) {
       return { ok: false, remote: true };
     }
@@ -619,6 +629,21 @@ async function start() {
         return 'Connect to the OpenCode instance first.';
       } else if (choice?.mode === 'connect') {
         ({ origin, code } = gatewayInvitation(choice.origin, choice.code));
+      } else if (choice?.mode === 'fhold') {
+        const paired = await pairFholdGateway(choice.assistant, choice.enable === true ? async (name) => {
+          if (quitting || setup !== window || window.isDestroyed()) return false;
+          const { response } = await dialog.showMessageBox(window, {
+            type: 'question', message: `Enable the fhone gateway on ${name}?`,
+            detail: 'fHold will restart this instance to apply the change. This may interrupt active work.',
+            buttons: ['Cancel', 'Enable and restart'], defaultId: 0, cancelId: 0, noLink: true
+          });
+          if (response !== 1 || quitting || setup !== window || window.isDestroyed()) return false;
+          downloadProgress(window)('Enabling the gateway and restarting the Assistant…');
+          return true;
+        } : undefined);
+        if (!paired) return;
+        origin = gatewayOrigin(paired.url);
+        enrollmentCode = paired.code;
       } else {
         const result = await provision(choice?.mode, services, local ?? choice?.config, downloadProgress(window));
         origin = gatewayOrigin(result.url);

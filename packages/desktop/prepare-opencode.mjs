@@ -20,7 +20,7 @@ try {
   const packed = execFileSync(process.execPath, [process.env.npm_execpath, 'pack', spec, '--json', '--ignore-scripts',
     '--registry=https://registry.npmjs.org', '--pack-destination', stage], { encoding: 'utf8' });
   const [{ filename }] = JSON.parse(packed);
-  execFileSync('tar', ['-xzf', join(stage, filename), '-C', stage, `package/bin/${binary}`]);
+  execFileSync('tar', ['-xzf', filename, `package/bin/${binary}`], { cwd: stage });
   mkdirSync(destination, { recursive: true });
   const installed = join(destination, binary);
   copyFileSync(join(stage, 'package', 'bin', binary), installed);
