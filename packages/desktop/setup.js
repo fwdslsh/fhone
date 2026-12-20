@@ -270,16 +270,18 @@ function showRequirements(result) {
     picker.value = (available.find(({ id }) => id === previous)
       ?? available.find(({ origin }) => origin === savedOrigin)
       ?? available.find(({ state }) => state === 'ready') ?? available[0])?.id ?? '';
-    item('fhold-unavailable').replaceChildren(...assistants.filter(({ state, canEnable }) => state !== 'ready' && !canEnable).map(({ name, state }) => {
+    const otherAssistants = assistants.filter(({ state, canEnable }) => state !== 'ready' && !canEnable);
+    const guidance = {
+      disabled: 'Voice gateway off. Enable it in fHold Admin under System → Remote workers.',
+      published: 'Voice gateway uses a network address. Connect with its HTTPS pairing link or saved HTTPS address.',
+      unavailable: 'Voice gateway did not respond. Check it in fHold Admin.'
+    };
+    item('fhold-unavailable').replaceChildren(...otherAssistants.map(({ name, state }) => {
       const entry = document.createElement('li');
-      entry.textContent = `${name} · ${state === 'disabled' ? 'voice gateway off' : 'voice gateway unavailable'}`;
+      entry.textContent = `${name} · ${guidance[state]}`;
       return entry;
     }));
-    if (assistants.some(({ state, canEnable }) => state === 'disabled' && !canEnable)) {
-      message('requirement-status', 'To connect an Assistant with its gateway off, enable fhone under System → Remote workers in fHold Admin.');
-    } else {
-      message('requirement-status', result.message || (ready ? '' : 'Check that the fhone gateway is running in fHold Admin.'));
-    }
+    message('requirement-status', result.message ?? '');
     return;
   }
   if (mode === 'managed') {

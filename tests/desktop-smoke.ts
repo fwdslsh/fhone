@@ -270,14 +270,17 @@ try {
   const disabledId = 'b'.repeat(64);
   const unrelatedId = 'c'.repeat(64);
   const editableId = 'd'.repeat(64);
+  const networkId = 'e'.repeat(64);
   const source = 'https://github.com/fwdslsh/fhold';
   const binding = [{ HostIp: '127.0.0.1', HostPort: gateway.server.url.port }];
-  await writeFile(join(dockerFixtures, 'list'), [assistantId, disabledId, unrelatedId, editableId].join('\n'));
+  const managedStack = join(dockerFixtures, 'enable-home/system/stack');
+  await writeFile(join(dockerFixtures, 'list'), [assistantId, disabledId, unrelatedId, editableId, networkId].join('\n'));
   await Promise.all([
     [assistantId, true, source, 'assistant', 'Local Assistant', binding],
     [disabledId, true, source, 'assistant', 'Gateway disabled', null],
     [unrelatedId, true, 'https://example.com/other', 'assistant', 'Unrelated container', binding],
-    [editableId, true, source, 'assistant', 'Managed Assistant', null, join(dockerFixtures, 'enable-home/system/stack')]
+    [editableId, true, source, 'assistant', 'Managed Assistant', null, managedStack],
+    [networkId, true, source, 'assistant', 'Network Assistant', [{ HostIp: '192.0.2.7', HostPort: '4188' }], managedStack]
   ].map(row => writeFile(join(dockerFixtures, String(row[0])), JSON.stringify(row) + '\n')));
   app = await launch(fholdProfile);
   const fhold = await app.firstWindow();
@@ -285,9 +288,11 @@ try {
   await fhold.getByRole('button', { name: 'Use an existing fHold Assistant', exact: true }).click();
   const assistants = fhold.getByRole('combobox', { name: 'fHold Assistant', exact: true });
   await expect(assistants).toHaveValue(assistantId);
-  await expect(fhold.getByRole('list', { name: 'Unavailable fHold Assistants' })).toHaveText('Gateway disabled · voice gateway off');
+  await expect(fhold.getByRole('list', { name: 'Unavailable fHold Assistants' }).getByRole('listitem')).toHaveText([
+    /Gateway disabled · Voice gateway off.*System → Remote workers/,
+    /Network Assistant · Voice gateway uses a network address.*HTTPS pairing link/
+  ]);
   await expect(assistants.locator('option')).toHaveCount(2);
-  await expect(fhold.getByText(/enable fhone under System → Remote workers/)).toBeVisible();
   await app.evaluate(({ dialog }) => {
     dialog.showMessageBox = async () => ({ response: 0, checkboxChecked: false });
   });

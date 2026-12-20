@@ -204,7 +204,8 @@ async function inspectFhold(docker, ids) {
     const binding = ports?.find(entry => entry.HostIp === '127.0.0.1' && /^\d{1,5}$/.test(entry.HostPort));
     const port = Number(binding?.HostPort);
     const home = typeof stack === 'string' && isAbsolute(stack) && stack.endsWith('/system/stack') ? dirname(dirname(stack)) : undefined;
-    return [{ id, name, home, ...(port > 0 && port <= 65535 ? { origin: `http://127.0.0.1:${port}` } : {}) }];
+    const origin = port > 0 && port <= 65535 ? `http://127.0.0.1:${port}` : undefined;
+    return [{ id, name, home, origin, published: Boolean(ports?.length) }];
   });
 }
 
@@ -232,9 +233,9 @@ async function canEnableFhold(fhold, home) {
 
 export async function findFholdGateways() {
   const { docker, fhold } = await localDocker();
-  return Promise.all((await runningFhold(docker)).map(async ({ id, name, home, origin }) => ({
-    id, name, origin, state: !origin ? 'disabled' : await ready(origin) ? 'ready' : 'unavailable',
-    canEnable: !origin && await canEnableFhold(fhold, home)
+  return Promise.all((await runningFhold(docker)).map(async ({ id, name, home, origin, published }) => ({
+    id, name, origin, state: origin ? (await ready(origin) ? 'ready' : 'unavailable') : published ? 'published' : 'disabled',
+    canEnable: !published && await canEnableFhold(fhold, home)
   })));
 }
 
@@ -242,7 +243,10 @@ export async function pairFholdGateway(id, confirmEnable) {
   if (typeof id !== 'string' || !dockerId.test(id)) throw new Error('Choose a running fHold Assistant.');
   const { docker, fhold } = await localDocker();
   let [assistant] = await inspectFhold(docker, [id]);
-  if (assistant && !assistant.origin && confirmEnable) {
+  if (assistant?.published && !assistant.origin) {
+    throw new Error('This fHold gateway is published on a network address. Use its HTTPS pairing link or saved HTTPS address.');
+  }
+  if (assistant && !assistant.published && confirmEnable) {
     const { home, name } = assistant;
     if (!await canEnableFhold(fhold, home)) {
       throw new Error('Install a compatible fHold CLI or enable the gateway in fHold Admin.');

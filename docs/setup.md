@@ -35,7 +35,7 @@ Each release includes a `SHA256SUMS` file. The macOS and Windows builds may prom
 
 See the [setup workflow diagram](setup-workflow.md) for the steps and options on each path.
 
-For a local fHold Assistant with its gateway off, choose **Enable and connect** and confirm the restart. This uses the fHold CLI from a release that supports gateway setup. If the CLI is unavailable, enable the gateway under **System → Remote workers** in fHold Admin, then choose **Check again** in fhone. For an Assistant on another computer, use its fhone pairing link. A previously paired gateway can be opened using its saved address.
+For a local fHold Assistant with its gateway off, choose **Enable and connect** and confirm the restart. This uses the fHold CLI from a release that supports gateway setup. If the CLI is unavailable, enable the gateway under **System → Remote workers** in fHold Admin, then choose **Check again** in fhone. Automatic pairing uses a gateway published on localhost. For one published on a network address, choose **Use a pairing link or saved address** and enter its HTTPS pairing link or its saved HTTPS address if you already paired.
 
 Local speech uses English models downloaded once when you first play a sample or run the test, about 128 MB. Choose a **Local voice** and select **Play sample** to hear Pocket TTS before testing the whole conversation. **Import voice** copies a WAV to this desktop and previews it. The desktop processes microphone audio and playback, and OpenCode receives the transcript. The chat model can still require its own credentials or internet access. Keep the desktop app running while other paired devices use its local speech. Docker and remote OpenCode use speech services reachable from their own host.
 
