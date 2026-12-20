@@ -443,7 +443,8 @@
     }
   }
   function profileDraft(profile: Profile): Profile {
-    return { ...profile, voice: { ...profile.voice, voice: voiceInput.trim() || 'default' } };
+    return { ...profile, spokenName: profile.spokenName?.trim() || undefined,
+      voice: { ...profile.voice, voice: voiceInput.trim() || 'default' } };
   }
   async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
     const headers = new Headers(options.headers);
@@ -558,7 +559,7 @@
     opening = false;
     clearTimeout(startTimeout);
     player?.inputRate(session.provider.inputRate);
-    if (session.handoff && session.nativeSession) {
+    if ((session.handoff || (session.resumed && !sameHistory)) && session.nativeSession) {
       handoffEvent = event.id;
       void restoreHandoffHistory(session.nativeSession, event.id);
     }
@@ -657,7 +658,14 @@
       case 'speech.output.ended': if (!replaying && queuedPlayback) playback.ended(event.payload.playbackId); break;
       case 'speech.input.resolved':
         if (!replaying && queuedPlayback) {
-          playback.inputResolved(event.payload.utteranceId, event.payload.accepted);
+          const { utteranceId, accepted, targetConversationId } = event.payload;
+          const target = targetConversationId && conversations.has(targetConversationId) ? targetConversationId : undefined;
+          if (target && target !== currentConversation) {
+            showConversation(target);
+            const id = conversations.get(target)?.session.profileId;
+            if (id) rememberProfile(id);
+          }
+          playback.inputResolved(utteranceId, accepted, target);
           listening = playback.listening;
         }
         break;
@@ -973,17 +981,22 @@
     return api<OpenCodeSessionHistory>(`/opencode-instances/${session.instanceId}/sessions/${session.id}`);
   }
   async function restoreHandoffHistory(session: OpenCodeSessionRef, eventId: string) {
+    const conversation = currentConversation;
+    const entry = conversations.get(conversation);
     try {
       const { session: native, lines: history } = await sessionHistory(session);
-      if (handoffEvent !== eventId) return;
+      if (entry ? conversations.get(conversation) !== entry : handoffEvent !== eventId) return;
       // A live transcript can arrive while the same messages are being fetched.
-      let overlap = Math.min(history.length, lines.length);
+      const live = entry?.lines ?? lines;
+      let overlap = Math.min(history.length, live.length);
       while (overlap && !history.slice(-overlap).every((line, index) =>
-        line.speaker === lines[index].speaker && line.text === lines[index].text)) overlap--;
-      chosenSession = native;
-      lines = [...history, ...lines.slice(overlap)].slice(-180);
-      const entry = conversations.get(currentConversation);
-      if (entry) entry.lines = lines;
+        line.speaker === live[index].speaker && line.text === live[index].text)) overlap--;
+      const merged = [...history, ...live.slice(overlap)].slice(-180);
+      if (entry) entry.lines = merged;
+      if (currentConversation === conversation) {
+        chosenSession = native;
+        lines = merged;
+      }
     } catch { /* The live conversation can continue without the transcript fetch. */ }
   }
   function chooseSession({ session, lines: history }: OpenCodeSessionHistory, profile: string) {
@@ -1388,6 +1401,10 @@
               <label class="field-label">Name<input bind:value={edit.name} maxlength="80" required /></label>
               <label class="field-label">Language<input bind:value={edit.persona.language} maxlength="40" placeholder="en-US" /></label>
             </div>
+            <label class="field-label">Spoken name (optional)
+              <input bind:value={edit.spokenName} maxlength="80" placeholder={edit.name} />
+              <small>Use a different name if transcription often misspells this assistant’s name.</small>
+            </label>
           </section>
           <section class="settings-section">
             <h2>Voice &amp; persona</h2>

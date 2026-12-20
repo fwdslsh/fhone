@@ -96,6 +96,41 @@ test('lets a waiting response advance when the follow-up has no speech ready', (
   f.play('b');
 });
 
+test('gives the named assistant priority without losing the previous speaker’s queued reply', () => {
+  const f = fixture();
+  f.queue.focus('April');
+  f.queue.speechStarted('April', 'to-rhiza');
+  f.add('a', 'April');
+  f.queue.speechStopped('to-rhiza');
+  f.queue.inputResolved('to-rhiza', true, 'Rhiza');
+  expect(f.queue.inputFrame(quiet)).toBe('Rhiza');
+  expect(f.commands).toEqual([]);
+  f.add('b', 'Rhiza');
+  const reply = f.play('b');
+  f.queue.audio(reply, Int16Array.of(2));
+  f.queue.drained();
+  f.queue.ended(reply);
+  f.advance(999);
+  expect(f.play('b')).toBe(reply);
+  f.advance(1);
+  f.queue.audio(f.play('a'), Int16Array.of(1));
+  expect(f.heard).toEqual([2, 1]);
+});
+
+test('leaves room for the user to speak after a name-only switch', () => {
+  const f = fixture();
+  f.queue.focus('April');
+  f.queue.speechStarted('April', 'switch');
+  f.add('a', 'April');
+  f.queue.speechStopped('switch');
+  f.queue.inputResolved('switch', false, 'Rhiza');
+  f.advance(999);
+  expect(f.queue.inputFrame(quiet)).toBe('Rhiza');
+  expect(f.commands).toEqual([]);
+  f.advance(1);
+  f.play('a');
+});
+
 test('discards late audio after a retry or interruption and retains other responses', () => {
   const f = fixture();
   f.queue.focus('April');

@@ -1,6 +1,6 @@
 import { Database } from 'bun:sqlite';
 import { createHash, randomBytes } from 'node:crypto';
-import type { ApprovalReply, OpenCodeInstanceInput, SpeechProviderInput } from '@assistant/protocol';
+import type { ApprovalReply, OpenCodeInstanceInput, OpenCodeSessionRef, SpeechProviderInput } from '@assistant/protocol';
 import { closeSync, fchmodSync, mkdirSync, openSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { Envelope, EventPayloads, EventType, Profile, Task } from '@assistant/protocol';
@@ -37,6 +37,10 @@ export class Store {
       CREATE TABLE IF NOT EXISTS conversations (id TEXT PRIMARY KEY, device TEXT NOT NULL, profile TEXT NOT NULL, started INTEGER NOT NULL, ended INTEGER, summary TEXT NOT NULL DEFAULT '');
       CREATE TABLE IF NOT EXISTS opencode_session_profiles (
         instance TEXT NOT NULL, session TEXT NOT NULL, profile TEXT NOT NULL, PRIMARY KEY (instance, session)
+      );
+      CREATE TABLE IF NOT EXISTS voice_sessions (
+        device TEXT NOT NULL, profile TEXT NOT NULL, route TEXT NOT NULL, instance TEXT NOT NULL, session TEXT NOT NULL,
+        PRIMARY KEY (device, profile)
       );
       CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, request_key TEXT NOT NULL UNIQUE, updated INTEGER NOT NULL, status TEXT NOT NULL, body TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY AUTOINCREMENT, audience TEXT, body TEXT NOT NULL);
@@ -127,6 +131,26 @@ export class Store {
   linkSessionProfile(instance: string, session: string, profile: string) {
     this.db.run('INSERT OR IGNORE INTO opencode_session_profiles VALUES (?, ?, ?)', [instance, session, profile]);
     return this.sessionProfile(instance, session);
+  }
+  rememberVoiceSession(device: string, profile: string, route: string, session: OpenCodeSessionRef) {
+    this.db.run(`INSERT INTO voice_sessions VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(device, profile) DO UPDATE SET route=excluded.route, instance=excluded.instance, session=excluded.session`,
+      [device, profile, route, session.instanceId, session.id]);
+  }
+  voiceSession(device: string, profile: string, route: string) {
+    return this.db.query<OpenCodeSessionRef, [string, string, string]>(`
+      SELECT instance AS instanceId, session AS id FROM voice_sessions WHERE device=? AND profile=? AND route=?`
+    ).get(device, profile, route) ?? undefined;
+  }
+  previousVoiceSession(device: string, profile: string, instance: string) {
+    // Older stores linked generated OpenCode IDs to each profile but did not record its route.
+    return this.db.query<OpenCodeSessionRef, [string, string, string]>(`
+      SELECT p.instance AS instanceId, p.session AS id FROM conversations c
+      JOIN opencode_session_profiles p ON p.session='ses_' || replace(c.id, '-', '') AND p.profile=c.profile
+      WHERE c.device=? AND c.profile=? AND p.instance=?
+        AND NOT EXISTS (SELECT 1 FROM voice_sessions v WHERE v.device=c.device AND v.profile=c.profile)
+      ORDER BY c.started DESC LIMIT 1
+    `).get(device, profile, instance) ?? undefined;
   }
   endConversation(id: string) {
     this.db.run('UPDATE conversations SET ended=? WHERE id=? AND ended IS NULL', [Date.now(), id]);

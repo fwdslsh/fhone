@@ -70,12 +70,14 @@ export class PlaybackQueue {
     this.report();
   }
 
-  inputResolved(utteranceId: string, accepted: boolean) {
+  inputResolved(utteranceId: string, accepted: boolean, target?: string) {
     const conversationId = this.inputs.get(utteranceId);
     if (!conversationId) return;
     this.inputs.delete(utteranceId);
     if (this.recording === utteranceId) this.recording = undefined;
-    if (accepted) this.priority = { conversationId, until: this.time.now() + followUpWindow, after: this.order };
+    if (target) this.target = target;
+    if (accepted) this.priority = { conversationId: target ?? conversationId, until: this.time.now() + followUpWindow, after: this.order };
+    else if (target) this.candidateUntil = Math.max(this.candidateUntil, this.time.now() + replyWindow);
     this.report();
     this.pump();
   }

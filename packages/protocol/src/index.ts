@@ -26,6 +26,7 @@ const color = z.string().regex(/^#[0-9a-f]{6}$/i);
 export const profileSchema = z.strictObject({
   schemaVersion: z.literal(1),
   name: z.string().trim().min(1).max(80),
+  spokenName: z.string().trim().min(1).max(80).optional(),
   persona: z.strictObject({ style: z.string().max(2000), language: z.string().max(40) }),
   voice: z.strictObject({ provider: id, voice: alias, models: modularSettingsSchema.optional() }),
   appearance: z.strictObject({
@@ -147,11 +148,11 @@ export type CommandInput = Command extends infer C ? C extends Command ? Omit<C,
 export interface EventPayloads {
   'hello.accepted': { deviceId: string; activeElsewhere: boolean; busyProfiles?: string[]; highWater: number; instanceId: string };
   'replay.ready': { activeElsewhere: boolean; busyProfiles?: string[] };
-  'session.started': { deviceId: string; provider: ProviderInfo; audio: boolean; nativeSessionId?: string; nativeSession?: OpenCodeSession; profileId?: string; handoff?: boolean; queuedPlayback?: boolean };
+  'session.started': { deviceId: string; provider: ProviderInfo; audio: boolean; nativeSessionId?: string; nativeSession?: OpenCodeSession; profileId?: string; handoff?: boolean; resumed?: boolean; queuedPlayback?: boolean };
   'session.ended': { deviceId: string; reason: string; profileId?: string };
   'speech.started': { speaker: 'user'; utteranceId?: string };
   'speech.stopped': { speaker: 'user'; utteranceId?: string };
-  'speech.input.resolved': { utteranceId: string; accepted: boolean };
+  'speech.input.resolved': { utteranceId: string; accepted: boolean; targetConversationId?: string };
   'speech.queued': { responseId: string; conversationId: string; profileId: string; rate: number };
   'speech.removed': { responseId: string };
   'speech.output.ended': { playbackId: string };

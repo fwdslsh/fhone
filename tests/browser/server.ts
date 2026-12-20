@@ -27,9 +27,10 @@ queueConfig.projects[april.delegation.defaultProject] = { adapter: 'native' };
 queueStore.saveProfile('default', { ...april, name: 'April', voice: { provider: 'lab-fixture', voice: 'april' } });
 queueStore.saveProfile('rhiza', { ...april, name: 'Rhiza', voice: { provider: 'lab-fixture', voice: 'rhiza' } });
 const queueGateway = createGateway(queueConfig, queueStore, { hostname: '127.0.0.1', port: 0, webRoot: 'packages/web/dist' });
+let nextUtterance = '';
 const pairing = Bun.serve({
   hostname: '127.0.0.1', port: 4185,
-  fetch(request) {
+  async fetch(request) {
     const path = new URL(request.url).pathname;
     if (request.method === 'POST' && path === '/test-pair') return Response.json(store.issueCode());
     if (request.method === 'POST' && path === '/test-invite') {
@@ -37,6 +38,15 @@ const pairing = Bun.serve({
     }
     if (request.method === 'POST' && path === '/test-queue') {
       return Response.json({ ...queueStore.issueCode(), url: queueGateway.server.url.href });
+    }
+    if (request.method === 'POST' && path === '/test-utterance') {
+      nextUtterance = await request.text();
+      return new Response(null, { status: 204 });
+    }
+    if (request.method === 'POST' && path === '/v1/audio/transcriptions') {
+      const text = nextUtterance;
+      nextUtterance = '';
+      return Response.json({ text });
     }
     if (request.method === 'GET' && path === '/test-opencode-url') return Response.json({ url: openCode.server.url.href });
     if (request.method === 'GET' && path === '/v1/models') return Response.json({

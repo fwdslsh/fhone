@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
 
 test('pairs, delegates with text and retains its result on reload', async ({ page, request }, testInfo) => {
   const task = `Summarize the ${testInfo.project.name} fixture issue`;
@@ -431,6 +432,63 @@ test('keeps two voice conversations open and pauses between their speakers', asy
   await expect(assistant).toHaveValue('rhiza');
   expect(ended).toHaveLength(1);
   expect(ended[0]).toMatch(/^[a-f0-9-]{36}$/);
+});
+
+test('switches the assistant and restores its transcript from spoken input without touching the picker', async ({ page, request }) => {
+  type TestWindow = Window & { injectSpeech?: (pcm: string) => void };
+  await page.addInitScript(() => {
+    navigator.mediaDevices.getUserMedia = async () => {
+      const context = new AudioContext();
+      await context.resume();
+      const destination = context.createMediaStreamDestination();
+      (window as TestWindow).injectSpeech = (pcm) => {
+        const bytes = Uint8Array.from(atob(pcm), (byte) => byte.charCodeAt(0));
+        const samples = new Int16Array(bytes.buffer);
+        const buffer = context.createBuffer(1, samples.length, 24_000);
+        buffer.copyToChannel(Float32Array.from(samples, (sample) => sample / 32768), 0);
+        const source = context.createBufferSource();
+        source.buffer = buffer;
+        source.connect(destination);
+        source.start();
+      };
+      return destination.stream;
+    };
+  });
+  const { code, url } = await (await request.post('http://localhost:4185/test-queue')).json();
+  await page.goto(url);
+  await page.getByLabel('Pairing code').fill(code);
+  await page.getByRole('button', { name: 'Pair device' }).click();
+  await page.getByRole('button', { name: 'Start conversation' }).click();
+  await expect(page.getByText('Replying to April')).toBeVisible();
+  const wave = await readFile('packages/desktop/voices/alba.wav');
+  const audio = wave.subarray(44, 44 + 72_000).toString('base64');
+  const speak = async (text: string) => {
+    const stt = await request.post('http://localhost:4185/test-utterance', { data: text });
+    expect(stt.status()).toBe(204);
+    await page.evaluate((pcm) => {
+      const inject = (window as TestWindow).injectSpeech;
+      if (!inject) throw new Error('The fixture microphone is not ready');
+      inject(pcm);
+    }, audio);
+  };
+  await speak('Rhiza, what is next?');
+  await expect(page.getByText('Replying to Rhiza')).toBeVisible();
+  const voice = page.getByRole('region', { name: 'Voice controls' });
+  await expect(voice.getByRole('combobox', { name: 'Assistant' })).toHaveValue('rhiza');
+  await page.getByRole('button', { name: 'Open transcript', exact: true }).click();
+  await expect(page.getByText('other: what is next?', { exact: true })).toBeVisible();
+  await speak('Switch to April.');
+  await expect(page.getByRole('combobox', { name: 'Assistant', exact: true })).toHaveValue('default');
+  await expect(page.getByText('Switch to April.', { exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Back to voice', exact: true }).click();
+  await speak('Switch to Rhiza.');
+  await expect(voice.getByRole('combobox', { name: 'Assistant' })).toHaveValue('rhiza');
+  await page.getByRole('button', { name: 'End conversation', exact: true }).click();
+  await expect(voice.getByRole('combobox', { name: 'Assistant' })).toHaveValue('default');
+  await speak('Switch to Rhiza.');
+  await expect(voice.getByRole('combobox', { name: 'Assistant' })).toHaveValue('rhiza');
+  await page.getByRole('button', { name: 'Open transcript', exact: true }).click();
+  await expect(page.getByText('other: what is next?', { exact: true })).toBeVisible();
 });
 
 test('a pairing link enrolls a browser without exposing gateway settings', async ({ page, request }) => {
