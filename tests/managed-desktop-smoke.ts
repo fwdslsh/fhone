@@ -313,7 +313,7 @@ try {
   expect(token).toMatch(/^[\w-]{43}$/);
   if (localModels) {
     await voice.getByRole('button', { name: 'Settings', exact: true }).click();
-    await voice.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Profile' }).click();
+    await voice.getByRole('tablist', { name: 'Settings sections' }).getByRole('tab', { name: 'Profile' }).click();
     const picker = voice.getByRole('combobox', { name: 'Voice', exact: true });
     await expect(picker).toHaveValue(initialVoice);
     for (const label of ['Loona', 'Alba', 'Javert', 'Marius']) await expect(picker.getByRole('option', { name: label, exact: true })).toHaveCount(1);
@@ -378,7 +378,7 @@ try {
   expect(await reopened.evaluate(() => localStorage.getItem('assistant.device-token'))).toBe(token);
   if (voiceSample) {
     await reopened.getByRole('button', { name: 'Settings', exact: true }).click();
-    await reopened.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Profile' }).click();
+    await reopened.getByRole('tablist', { name: 'Settings sections' }).getByRole('tab', { name: 'Profile' }).click();
     await expect(reopened.getByRole('combobox', { name: 'Voice', exact: true })).toHaveValue(secondVoice);
     await reopened.getByRole('button', { name: 'Play sample' }).click();
     const player = reopened.getByLabel('Local voice sample');

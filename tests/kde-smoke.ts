@@ -30,8 +30,8 @@ try {
   await menu.getByRole('option', { name: 'Personal Assistant' }).click();
   await picker.getByText('Personal Assistant').waitFor();
 
-  const settingsSections = page.getByRole('navigation', { name: 'Settings sections' });
-  await settingsSections.getByRole('button', { name: 'Audio', exact: true }).click();
+  const settingsSections = page.getByRole('tablist', { name: 'Settings sections' });
+  await settingsSections.getByRole('tab', { name: 'Audio', exact: true }).click();
   const provider = page.getByRole('combobox', { name: 'Voice provider' });
   await provider.click();
   await page.getByRole('option', { name: 'lab-fixture · lab' }).click();
@@ -40,7 +40,7 @@ try {
   await page.getByRole('option', { name: 'audio/stt-alternate', exact: true }).click();
   if (await model.inputValue() !== 'audio/stt-alternate') throw new Error('Selecting a model suggestion did not update the input');
 
-  await settingsSections.getByRole('button', { name: 'Devices', exact: true }).click();
+  await settingsSections.getByRole('tab', { name: 'Devices', exact: true }).click();
   await Promise.all([
     page.waitForEvent('domcontentloaded'),
     page.getByRole('button', { name: 'Reload Assistant' }).click()
@@ -89,7 +89,7 @@ try {
     if (!saved.ok) throw new Error('Could not save the test profile');
   }, url);
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
-  await settingsSections.getByRole('button', { name: 'Devices', exact: true }).click();
+  await settingsSections.getByRole('tab', { name: 'Devices', exact: true }).click();
   await Promise.all([page.waitForEvent('domcontentloaded'), page.getByRole('button', { name: 'Reload Assistant' }).click()]);
   await page.waitForFunction(() => document.documentElement.dataset.host === 'widget');
   const deck = page.getByRole('region', { name: 'Voice controls' });
