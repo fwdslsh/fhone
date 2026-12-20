@@ -656,6 +656,11 @@ test('recognizes direct address, aliases, and switch requests without routing me
     .toEqual({ kind: 'addressed', id: 'rhiza', text: 'check the next task.' });
   expect(assistantAddress('Now Ryza, read the latest update.', assistants))
     .toEqual({ kind: 'addressed', id: 'rhiza', text: 'read the latest update.' });
+  expect(assistantAddress('In Riza, look at the latest update.', assistants))
+    .toEqual({ kind: 'addressed', id: 'rhiza', text: 'look at the latest update.' });
+  expect(assistantAddress('In April, look at the latest update.', assistants)).toBeUndefined();
+  expect(assistantAddress('In Riza, there is a new office.', assistants)).toBeUndefined();
+  expect(assistantAddress('In Riza look at the latest update.', assistants)).toBeUndefined();
   expect(assistantAddress('Riza, check this.', [{ id: 'rhiza', profile: { name: 'Rhiza', spokenName: 'Riza' } }]))
     .toEqual({ kind: 'addressed', id: 'rhiza', text: 'check this.' });
   expect(assistantAddress('Riza, check this.', [...assistants, { id: 'other', profile: { name: 'Riza' } }]))
@@ -726,7 +731,7 @@ test('routes a spoken address to the named assistant, reuses its native session,
       for (let count = 0; count < 30; count++) desktop.socket.send(encodeRoutedAudio(stream.routedInput, conversationId, silence));
       return desktop.wait('speech.input.resolved', (event) => event.payload.utteranceId === onset.payload.utteranceId);
     };
-    const switched = await speak(april.conversationId!, 'And Ryza, check the latest update.');
+    const switched = await speak(april.conversationId!, 'In Ryza, check the latest update.');
     const resumed = await desktop.wait('session.started', (event) => event.payload.profileId === 'rhiza' && event.seq > rhiza.seq);
     expect(switched.payload).toMatchObject({ accepted: true, targetConversationId: resumed.conversationId });
     expect(resumed.payload.nativeSessionId).toBe(rhiza.payload.nativeSessionId);
