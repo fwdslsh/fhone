@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
 
 test('pairs, delegates with text and retains its result on reload', async ({ page, request }, testInfo) => {
   const task = `Summarize the ${testInfo.project.name} fixture issue`;
@@ -58,15 +59,55 @@ test('pairs, delegates with text and retains its result on reload', async ({ pag
   await expect(page.getByRole('heading', { name: 'Task history' })).toBeVisible();
   await expect(card.getByText('Completed', { exact: true })).toBeVisible();
   await expectNoOuterOverflow(page);
-  await page.setViewportSize({ width: 245, height: 220 });
   for (const action of ['Back to transcript', 'Back to voice', 'Settings']) {
     await page.getByRole('button', { name: action, exact: true }).click();
     await expectNoOuterOverflow(page);
   }
-  const sections = page.getByRole('navigation', { name: 'Settings sections' });
+  const sections = page.getByRole('tablist', { name: 'Settings sections' });
+  const profileTab = sections.getByRole('tab', { name: 'Profile' });
+  const audioTab = sections.getByRole('tab', { name: 'Audio' });
+  const devicesTab = sections.getByRole('tab', { name: 'Devices' });
+  const isDesktop = testInfo.project.name === 'desktop';
+  await expect(page.getByRole('heading', { name: 'Settings' })).toBeFocused();
+  await expect(sections).toHaveAttribute('aria-orientation', isDesktop ? 'vertical' : 'horizontal');
+  await profileTab.focus();
+  await page.keyboard.press(isDesktop ? 'ArrowDown' : 'ArrowRight');
+  await expect(audioTab).toBeFocused();
+  await expect(audioTab).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('tabpanel')).toHaveCount(1);
+  const audioPanel = page.getByRole('tabpanel', { name: 'Audio' });
+  await expect(audioPanel.getByRole('heading', { name: 'Microphone & speakers' })).toBeVisible();
+  await page.keyboard.press('Tab');
+  const audioContent = audioPanel.getByRole('region', { name: 'Settings content' });
+  await expect(audioContent).toBeFocused();
+  await audioTab.focus();
+  await page.keyboard.press('End');
+  await expect(devicesTab).toBeFocused();
+  await expect(page.getByRole('combobox', { name: 'Active profile' })).toHaveCount(0);
+  await page.keyboard.press('Home');
+  await expect(profileTab).toBeFocused();
+  const spokenNames = page.getByRole('textbox', { name: /Spoken names/ });
+  await spokenNames.fill('Desk, Main assistant');
+  await page.getByRole('button', { name: 'Save profile', exact: true }).click();
+  await expect(page.getByText('Profile saved.', { exact: true })).toBeVisible();
+  await expect(spokenNames).toHaveValue('Desk, Main assistant');
+  await profileTab.focus();
+
+  for (const viewport of [{ width: 320, height: 600 }, { width: 245, height: 220 }]) {
+    await page.setViewportSize(viewport);
+    await expect(sections).toHaveAttribute('aria-orientation', 'horizontal');
+    for (const tab of await sections.getByRole('tab').all()) {
+      await expect(tab).toBeInViewport({ ratio: 1 });
+      const target = await tab.boundingBox();
+      expect(target!.height).toBeGreaterThanOrEqual(24);
+      expect(target!.width).toBeGreaterThanOrEqual(24);
+    }
+    await expectNoOuterOverflow(page);
+  }
   await expect(page.getByLabel('Persona prompt')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Paired devices' })).toHaveCount(0);
-  await sections.getByRole('button', { name: 'Devices' }).click();
+  await page.keyboard.press('ArrowLeft');
+  await expect(devicesTab).toBeFocused();
   await expect(page.getByRole('heading', { name: 'Paired devices' })).toBeVisible();
   const enterFullscreen = page.getByRole('button', { name: 'Full screen', exact: true });
   if (testInfo.project.name === 'phone') {
@@ -152,7 +193,7 @@ test('switches Android call audio without ending the voice session', async ({ pa
   await expect(mode('Speaker')).toHaveAttribute('aria-pressed', 'true');
   await expect.poll(outputLevel).toBeCloseTo(0.7, 2);
   const settings = page.getByRole('button', { name: 'Settings', exact: true });
-  const audioSettings = page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Audio', exact: true });
+  const audioSettings = page.getByRole('tablist', { name: 'Settings sections' }).getByRole('tab', { name: 'Audio', exact: true });
   const backToVoice = page.getByRole('button', { name: 'Back to voice', exact: true });
   await settings.click();
   await audioSettings.click();
@@ -244,8 +285,8 @@ test('uses OpenCode profiles across reload, handoff, and session history at widg
   await page.getByLabel('Pairing code').fill(code);
   await page.getByRole('button', { name: 'Pair device' }).click();
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
-  const sections = page.getByRole('navigation', { name: 'Settings sections' });
-  const openSettings = (name: string) => sections.getByRole('button', { name, exact: true }).click();
+  const sections = page.getByRole('tablist', { name: 'Settings sections' });
+  const openSettings = (name: string) => sections.getByRole('tab', { name, exact: true }).click();
   await openSettings('Audio');
   await page.getByRole('combobox', { name: 'Voice provider', exact: true }).selectOption('lab-fixture');
   await expect(page.locator('#transcriptionModel option[value="audio/stt-alternate"]')).toHaveCount(1);
@@ -260,7 +301,7 @@ test('uses OpenCode profiles across reload, handoff, and session history at widg
   await page.getByLabel('Working directory', { exact: true }).fill('/srv/other');
   await page.getByLabel('Agent ID', { exact: true }).fill('other');
   await openSettings('Profile');
-  const profile = page.getByRole('region', { name: 'Profile' });
+  const profile = page.getByRole('tabpanel', { name: 'Profile' });
   const voice = profile.getByLabel('Voice ID', { exact: true });
   await voice.fill('af_custom');
   await page.getByLabel('Name', { exact: true }).fill(compactProfile);
@@ -390,13 +431,76 @@ test('keeps two voice conversations open and pauses between their speakers', asy
   await expect.poll(() => plays.length).toBe(2);
   expect(plays[1] - plays[0]).toBeGreaterThanOrEqual(1000);
   expect(ended).toHaveLength(0);
-  await assistant.selectOption('default');
+  await expect(assistant).toHaveValue('rhiza');
+  const completed = await request.post('http://localhost:4185/test-finish-queued-reply');
+  expect(completed.status()).toBe(204);
+  await expect(page.getByText('Replying to April')).toBeVisible();
+  await expect(assistant).toHaveValue('default');
+  await expect(page.getByText('April finished the background work.', { exact: true })).toBeVisible();
   await expect(page.getByText('I’m on it.', { exact: true })).toBeVisible();
+  expect(ended).toHaveLength(0);
   await page.getByRole('button', { name: 'End conversation', exact: true }).click();
   await expect(page.getByText('Replying to Rhiza')).toBeVisible();
   await expect(assistant).toHaveValue('rhiza');
   expect(ended).toHaveLength(1);
   expect(ended[0]).toMatch(/^[a-f0-9-]{36}$/);
+});
+
+test('switches the assistant and restores its transcript from spoken input without touching the picker', async ({ page, request }) => {
+  type TestWindow = Window & { injectSpeech?: (pcm: string) => void };
+  await page.addInitScript(() => {
+    navigator.mediaDevices.getUserMedia = async () => {
+      const context = new AudioContext();
+      await context.resume();
+      const destination = context.createMediaStreamDestination();
+      (window as TestWindow).injectSpeech = (pcm) => {
+        const bytes = Uint8Array.from(atob(pcm), (byte) => byte.charCodeAt(0));
+        const samples = new Int16Array(bytes.buffer);
+        const buffer = context.createBuffer(1, samples.length, 24_000);
+        buffer.copyToChannel(Float32Array.from(samples, (sample) => sample / 32768), 0);
+        const source = context.createBufferSource();
+        source.buffer = buffer;
+        source.connect(destination);
+        source.start();
+      };
+      return destination.stream;
+    };
+  });
+  const { code, url } = await (await request.post('http://localhost:4185/test-queue')).json();
+  await page.goto(url);
+  await page.getByLabel('Pairing code').fill(code);
+  await page.getByRole('button', { name: 'Pair device' }).click();
+  await page.getByRole('button', { name: 'Start conversation' }).click();
+  await expect(page.getByText('Replying to April')).toBeVisible();
+  const wave = await readFile('packages/desktop/voices/alba.wav');
+  const audio = wave.subarray(44, 44 + 72_000).toString('base64');
+  const speak = async (text: string) => {
+    const stt = await request.post('http://localhost:4185/test-utterance', { data: text });
+    expect(stt.status()).toBe(204);
+    await page.evaluate((pcm) => {
+      const inject = (window as TestWindow).injectSpeech;
+      if (!inject) throw new Error('The fixture microphone is not ready');
+      inject(pcm);
+    }, audio);
+  };
+  await speak('Rhiza, what is next?');
+  await expect(page.getByText('Replying to Rhiza')).toBeVisible();
+  const voice = page.getByRole('region', { name: 'Voice controls' });
+  await expect(voice.getByRole('combobox', { name: 'Assistant' })).toHaveValue('rhiza');
+  await page.getByRole('button', { name: 'Open transcript', exact: true }).click();
+  await expect(page.getByText('other: what is next?', { exact: true })).toBeVisible();
+  await speak('Switch to April.');
+  await expect(page.getByRole('combobox', { name: 'Assistant', exact: true })).toHaveValue('default');
+  await expect(page.getByText('Switch to April.', { exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Back to voice', exact: true }).click();
+  await speak('Switch to Rhiza.');
+  await expect(voice.getByRole('combobox', { name: 'Assistant' })).toHaveValue('rhiza');
+  await page.getByRole('button', { name: 'End conversation', exact: true }).click();
+  await expect(voice.getByRole('combobox', { name: 'Assistant' })).toHaveValue('default');
+  await speak('Switch to Rhiza.');
+  await expect(voice.getByRole('combobox', { name: 'Assistant' })).toHaveValue('rhiza');
+  await page.getByRole('button', { name: 'Open transcript', exact: true }).click();
+  await expect(page.getByText('other: what is next?', { exact: true })).toBeVisible();
 });
 
 test('a pairing link enrolls a browser without exposing gateway settings', async ({ page, request }) => {
@@ -425,7 +529,7 @@ test('shares a one-time pairing link without signing out an already paired brows
   }, token);
   await page.goto(url);
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
-  await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Devices' }).click();
+  await page.getByRole('tablist', { name: 'Settings sections' }).getByRole('tab', { name: 'Devices' }).click();
   await page.getByRole('button', { name: 'Generate pairing code' }).click();
   await page.getByRole('button', { name: 'Copy pairing link' }).click();
   await expect(page.getByRole('button', { name: 'Link copied' })).toBeVisible();

@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createGateway } from '../packages/gateway/src/main';
+import { assistantAddress } from '../packages/gateway/src/assistant-address';
 import { configureGateway, gatewayConfig, loadConfig, standaloneConfig, type Config } from '../packages/gateway/src/config';
 import { Store } from '../packages/gateway/src/store';
 import { openVad } from '../packages/gateway/src/providers/audio';
@@ -640,6 +641,126 @@ test('routes profiles to distinct OpenCode instances and keeps one native sessio
   } finally {
     await gateway.sessions.close('test ended');
     await Promise.all([april.server.stop(true), second.server.stop(true)]);
+  }
+}, 20_000);
+
+test('recognizes direct address, aliases, and switch requests without routing mentions or group address', () => {
+  const assistants = [
+    { id: 'april', profile: { name: 'April' } },
+    { id: 'support', profile: { name: 'April Support' } },
+    { id: 'rhiza', profile: { name: 'Rhiza', spokenName: 'Ryza, Riza' } }
+  ];
+  expect(assistantAddress('Hey Riza, read the latest update.', assistants))
+    .toEqual({ kind: 'addressed', id: 'rhiza', text: 'read the latest update.' });
+  expect(assistantAddress('And Riza, check the next task.', assistants))
+    .toEqual({ kind: 'addressed', id: 'rhiza', text: 'check the next task.' });
+  expect(assistantAddress('Now Ryza, read the latest update.', assistants))
+    .toEqual({ kind: 'addressed', id: 'rhiza', text: 'read the latest update.' });
+  expect(assistantAddress('In Riza, look at the latest update.', assistants))
+    .toEqual({ kind: 'addressed', id: 'rhiza', text: 'look at the latest update.' });
+  expect(assistantAddress('In April, look at the latest update.', assistants)).toBeUndefined();
+  expect(assistantAddress('In Riza, there is a new office.', assistants)).toBeUndefined();
+  expect(assistantAddress('In Riza look at the latest update.', assistants)).toBeUndefined();
+  expect(assistantAddress('Riza, check this.', [{ id: 'rhiza', profile: { name: 'Rhiza', spokenName: 'Riza' } }]))
+    .toEqual({ kind: 'addressed', id: 'rhiza', text: 'check this.' });
+  expect(assistantAddress('Riza, check this.', [...assistants, { id: 'other', profile: { name: 'Riza' } }]))
+    .toEqual({ kind: 'ambiguous' });
+  expect(assistantAddress('Okay, switch to Rhiza.', assistants))
+    .toEqual({ kind: 'addressed', id: 'rhiza', text: '' });
+  expect(assistantAddress('Now April, check this.', [...assistants, { id: 'now-april', profile: { name: 'Now April' } }]))
+    .toEqual({ kind: 'addressed', id: 'now-april', text: 'check this.' });
+  expect(assistantAddress('April Support can you help?', assistants))
+    .toEqual({ kind: 'addressed', id: 'support', text: 'can you help?' });
+  expect(assistantAddress('What changed, April?', assistants))
+    .toEqual({ kind: 'addressed', id: 'april', text: 'What changed' });
+  expect(assistantAddress('Switch to Rhiza.', assistants)).toEqual({ kind: 'addressed', id: 'rhiza', text: '' });
+  expect(assistantAddress('Talk to Alex.', assistants)).toEqual({ kind: 'unknown' });
+  expect(assistantAddress('April and Rhiza, check the build.', assistants)).toEqual({ kind: 'ambiguous' });
+  expect(assistantAddress('April, can you check this, Rhiza?', assistants)).toEqual({ kind: 'ambiguous' });
+  expect(assistantAddress('April is the deadline.', assistants)).toBeUndefined();
+  expect(assistantAddress('And April is the deadline.', assistants)).toBeUndefined();
+  expect(assistantAddress('So what did Rhiza say?', assistants)).toBeUndefined();
+  expect(assistantAddress('Hey, April is the deadline.', assistants)).toBeUndefined();
+  expect(assistantAddress('What did April say?', assistants)).toBeUndefined();
+  expect(assistantAddress('April, check this.', [...assistants, { id: 'second-april', profile: { name: 'April' } }]))
+    .toEqual({ kind: 'ambiguous' });
+});
+
+test('routes a spoken address to the named assistant, reuses its native session, and protects other devices', async () => {
+  const native = openCodeFixture('native');
+  const stt = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => {
+    transcriptions++;
+    return Response.json({ text: utterance });
+  } });
+  let transcriptions = 0;
+  let utterance = '';
+  await gateway.close();
+  store = new Store(dbPath);
+  const profile = store.profile('default')!;
+  const tts = { url: native.server.url.href, model: 'speech' };
+  config.agents.native = { type: 'opencode', url: tts.url, username: 'opencode' };
+  config.projects[profile.delegation.defaultProject] = { adapter: 'native' };
+  config.voice.providers.lab = { type: 'modular', stt: { ...tts, url: stt.url.href }, tts,
+    voices: ['april', 'rhiza'], endSilenceMs: 480, minSpeechMs: 160 };
+  store.saveProfile('default', { ...profile, name: 'April', voice: { provider: 'lab', voice: 'april' } });
+  store.saveProfile('rhiza', { ...profile, name: 'Rhiza', spokenName: 'Ryza, Riza', voice: { provider: 'lab', voice: 'rhiza' } });
+  gateway = createGateway(config, store, { hostname: '127.0.0.1', port: 0, webRoot });
+  try {
+    const desktop = connect(pair('Desktop').token);
+    await desktop.wait('replay.ready');
+    const start = (profileId: string) => desktop.send({ type: 'session.start', audio: true, profileId, queuedPlayback: true });
+    start('default');
+    const april = await desktop.wait('session.started', (event) => event.payload.profileId === 'default');
+    start('rhiza');
+    const rhiza = await desktop.wait('session.started', (event) => event.payload.profileId === 'rhiza');
+    desktop.send({ type: 'session.end', conversationId: rhiza.conversationId });
+    await desktop.wait('session.ended', (event) => event.conversationId === rhiza.conversationId);
+    // Simulate a session created before this version learned to remember the last voice route.
+    store.db.run('DELETE FROM voice_sessions WHERE profile=?', ['rhiza']);
+    const reference = new DataView(await Bun.file('packages/desktop/voices/alba.wav').arrayBuffer());
+    const speech = Array.from({ length: 75 }, (_, index) => Int16Array.from({ length: 320 }, (_, sample) =>
+      reference.getInt16(44 + 2 * Math.floor((index * 320 + sample) * 1.5), true)));
+    const silence = new Int16Array(320);
+    let spoken = 0;
+    const speak = async (conversationId: string, text: string) => {
+      utterance = text;
+      const sequence = spoken;
+      for (const pcm of speech) desktop.socket.send(encodeRoutedAudio(stream.routedInput, conversationId, pcm));
+      const onset = await desktop.wait('speech.started', (event) => event.seq > sequence && event.conversationId === conversationId);
+      spoken = onset.seq;
+      for (let count = 0; count < 30; count++) desktop.socket.send(encodeRoutedAudio(stream.routedInput, conversationId, silence));
+      return desktop.wait('speech.input.resolved', (event) => event.payload.utteranceId === onset.payload.utteranceId);
+    };
+    const switched = await speak(april.conversationId!, 'In Ryza, check the latest update.');
+    const resumed = await desktop.wait('session.started', (event) => event.payload.profileId === 'rhiza' && event.seq > rhiza.seq);
+    expect(switched.payload).toMatchObject({ accepted: true, targetConversationId: resumed.conversationId });
+    expect(resumed.payload.nativeSessionId).toBe(rhiza.payload.nativeSessionId);
+    await desktop.wait('transcript.final', (event) => event.conversationId === resumed.conversationId && event.payload.speaker === 'assistant');
+    expect(native.prompts.at(-1)).toMatchObject({ text: 'check the latest update.', sessionID: rhiza.payload.nativeSessionId! });
+
+    expect((await speak(resumed.conversationId!, 'What did April say?')).payload).toMatchObject({ accepted: true });
+    await desktop.wait('transcript.final', (event) => event.payload.text === 'native: What did April say?');
+    expect(native.prompts.at(-1)?.sessionID).toBe(rhiza.payload.nativeSessionId!);
+    const before = native.prompts.length;
+    expect((await speak(resumed.conversationId!, 'Switch to April.')).payload)
+      .toMatchObject({ accepted: false, targetConversationId: april.conversationId });
+    expect((await speak(april.conversationId!, 'Switch to Riza.')).payload)
+      .toMatchObject({ accepted: false, targetConversationId: resumed.conversationId });
+    expect(native.prompts).toHaveLength(before);
+
+    desktop.send({ type: 'session.end', conversationId: resumed.conversationId });
+    await desktop.wait('session.ended', (event) => event.conversationId === resumed.conversationId);
+    const other = connect(pair('Phone').token);
+    await other.wait('replay.ready');
+    other.send({ type: 'session.start', profileId: 'rhiza', audio: true, queuedPlayback: true });
+    await other.wait('session.started', (event) => event.payload.profileId === 'rhiza');
+    expect((await speak(april.conversationId!, 'Rhiza, check again.')).payload.accepted).toBe(false);
+    await desktop.wait('error', (event) => event.payload.code === 'session.busy' && event.payload.profileId === 'rhiza');
+    expect(native.prompts).toHaveLength(before);
+    expect(transcriptions).toBe(5);
+  } finally {
+    await gateway.sessions.close('test ended');
+    await Promise.all([native.server.stop(true), stt.stop(true)]);
   }
 }, 20_000);
 

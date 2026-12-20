@@ -79,7 +79,8 @@
   ];
   let editId = $state('default');
   let settingsPage = $state<SettingsPage>('profile');
-  let settingsScroll = $state<HTMLElement>();
+  const wideSettings = matchMedia('(min-width: 701px)');
+  let verticalSettingsTabs = $state(wideSettings.matches);
   let agents = $state<ProjectAgents>();
   let speechModels = $state<SpeechCatalog>();
   let voiceOptions = $derived(speechModels?.voices[editSpeech] ?? editProvider?.voices ?? []);
@@ -141,7 +142,8 @@
     send: (command) => client?.send(command) ?? false,
     play: (samples, rate) => player?.play(samples, rate),
     stop: () => player?.interrupt(),
-    changed: (target, waiting) => { replyTarget = target; waitingReplies = waiting; }
+    changed: (target, waiting) => { replyTarget = target; waitingReplies = waiting; },
+    started: (id) => { if (!opening) followConversation(id); }
   });
   let replyName = $derived(profiles.find(({ id }) => id === conversationProfiles[replyTarget ?? ''])?.profile.name);
   let pending: string[] = [];
@@ -214,9 +216,11 @@
     navigator.mediaDevices?.addEventListener('devicechange', refreshAudioDevices);
     const updateFullscreen = () => { fullscreen = Boolean(document.fullscreenElement); };
     const updatePhoneViewport = () => { isPhoneViewport = phoneViewport.matches; };
+    const updateSettingsOrientation = () => { verticalSettingsTabs = wideSettings.matches; };
     document.addEventListener('fullscreenchange', updateFullscreen);
     window.addEventListener('hashchange', readPairingLink);
     phoneViewport.addEventListener('change', updatePhoneViewport);
+    wideSettings.addEventListener('change', updateSettingsOrientation);
     return () => {
       disposed = true;
       cleanup();
@@ -226,6 +230,7 @@
       document.removeEventListener('fullscreenchange', updateFullscreen);
       window.removeEventListener('hashchange', readPairingLink);
       phoneViewport.removeEventListener('change', updatePhoneViewport);
+      wideSettings.removeEventListener('change', updateSettingsOrientation);
     };
   });
 
@@ -367,7 +372,21 @@
   function showSettingsPage(page: SettingsPage) {
     if (page !== settingsPage) clearVoiceSample();
     settingsPage = page;
-    settingsScroll?.scrollTo({ top: 0 });
+  }
+  function navigateSettingsTabs(event: KeyboardEvent, index: number) {
+    const previous = verticalSettingsTabs ? 'ArrowUp' : 'ArrowLeft';
+    const next = verticalSettingsTabs ? 'ArrowDown' : 'ArrowRight';
+    const count = settingsPages.length;
+    let destination: number;
+    if (event.key === previous) destination = (index - 1 + count) % count;
+    else if (event.key === next) destination = (index + 1) % count;
+    else if (event.key === 'Home') destination = 0;
+    else if (event.key === 'End') destination = count - 1;
+    else return;
+    event.preventDefault();
+    const { id } = settingsPages[destination];
+    showSettingsPage(id);
+    document.getElementById(`settings-tab-${id}`)?.focus();
   }
   function setupAssistant() {
     go('settings');
@@ -425,7 +444,8 @@
     }
   }
   function profileDraft(profile: Profile): Profile {
-    return { ...profile, voice: { ...profile.voice, voice: voiceInput.trim() || 'default' } };
+    return { ...profile, spokenName: profile.spokenName?.trim() || undefined,
+      voice: { ...profile.voice, voice: voiceInput.trim() || 'default' } };
   }
   async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
     const headers = new Headers(options.headers);
@@ -522,6 +542,14 @@
     processing = entry?.working ?? false;
   }
 
+  function followConversation(id: string) {
+    if (currentConversation === id) return;
+    const entry = conversations.get(id);
+    if (!entry) return;
+    showConversation(id);
+    if (entry.session.profileId) rememberProfile(entry.session.profileId);
+  }
+
   function startQueuedConversation(event: Envelope<'session.started'>) {
     const id = event.conversationId;
     if (!id) return;
@@ -540,7 +568,7 @@
     opening = false;
     clearTimeout(startTimeout);
     player?.inputRate(session.provider.inputRate);
-    if (session.handoff && session.nativeSession) {
+    if ((session.handoff || (session.resumed && !sameHistory)) && session.nativeSession) {
       handoffEvent = event.id;
       void restoreHandoffHistory(session.nativeSession, event.id);
     }
@@ -639,7 +667,10 @@
       case 'speech.output.ended': if (!replaying && queuedPlayback) playback.ended(event.payload.playbackId); break;
       case 'speech.input.resolved':
         if (!replaying && queuedPlayback) {
-          playback.inputResolved(event.payload.utteranceId, event.payload.accepted);
+          const { utteranceId, accepted, targetConversationId } = event.payload;
+          const target = targetConversationId && conversations.has(targetConversationId) ? targetConversationId : undefined;
+          if (target) followConversation(target);
+          playback.inputResolved(utteranceId, accepted, target);
           listening = playback.listening;
         }
         break;
@@ -955,17 +986,22 @@
     return api<OpenCodeSessionHistory>(`/opencode-instances/${session.instanceId}/sessions/${session.id}`);
   }
   async function restoreHandoffHistory(session: OpenCodeSessionRef, eventId: string) {
+    const conversation = currentConversation;
+    const entry = conversations.get(conversation);
     try {
       const { session: native, lines: history } = await sessionHistory(session);
-      if (handoffEvent !== eventId) return;
+      if (entry ? conversations.get(conversation) !== entry : handoffEvent !== eventId) return;
       // A live transcript can arrive while the same messages are being fetched.
-      let overlap = Math.min(history.length, lines.length);
+      const live = entry?.lines ?? lines;
+      let overlap = Math.min(history.length, live.length);
       while (overlap && !history.slice(-overlap).every((line, index) =>
-        line.speaker === lines[index].speaker && line.text === lines[index].text)) overlap--;
-      chosenSession = native;
-      lines = [...history, ...lines.slice(overlap)].slice(-180);
-      const entry = conversations.get(currentConversation);
-      if (entry) entry.lines = lines;
+        line.speaker === live[index].speaker && line.text === live[index].text)) overlap--;
+      const merged = [...history, ...live.slice(overlap)].slice(-180);
+      if (entry) entry.lines = merged;
+      if (currentConversation === conversation) {
+        chosenSession = native;
+        lines = merged;
+      }
     } catch { /* The live conversation can continue without the transcript fetch. */ }
   }
   function chooseSession({ session, lines: history }: OpenCodeSessionHistory, profile: string) {
@@ -1284,7 +1320,7 @@
           </div>
         </section>
       {:else}
-        <section class="work-page settings">
+        <section class="work-page settings" aria-labelledby="settings-title">
           <div class="page-heading settings-heading">
             <div class="heading-with-back">
               <button class="icon-button back-button" aria-label="Back to voice" title="Back to voice" onclick={() => go('overview')}>
@@ -1292,217 +1328,28 @@
               </button>
               <h1 id="settings-title" tabindex="-1">Settings</h1>
             </div>
-            {#if profiles.length}
-              <Picker class="profile-picker" label="Active profile" value={editId} options={profileOptions}
-                onChange={(value) => { selectProfile(value); prepareEdit(value); }} />
-            {/if}
           </div>
 
           <div class="settings-layout">
-            <nav class="settings-nav" aria-label="Settings sections">
-              {#each settingsPages as page}
-                <button type="button" aria-current={settingsPage === page.id ? 'page' : undefined}
+            <div class="settings-nav" role="tablist" aria-label="Settings sections"
+              aria-orientation={verticalSettingsTabs ? 'vertical' : 'horizontal'}>
+              {#each settingsPages as page, index (page.id)}
+                <button type="button" role="tab" id={`settings-tab-${page.id}`} aria-controls={`settings-panel-${page.id}`}
+                  aria-selected={settingsPage === page.id} tabindex={settingsPage === page.id ? 0 : -1}
+                  onkeydown={(event) => navigateSettingsTabs(event, index)}
                   onclick={() => showSettingsPage(page.id)}>{page.label}</button>
               {/each}
-            </nav>
+            </div>
 
-            <div class="settings-panel">
-              <div class="body-scroll settings-content" bind:this={settingsScroll}>
-                {#if settingsPage === 'devices'}
-                  {#if canRequestFullscreen && !isWidget}
-                    <button class="secondary small" onclick={toggleFullscreen}>{fullscreen ? 'Exit full screen' : 'Full screen'}</button>
+            <div class="settings-panels">
+              {#each settingsPages as page (page.id)}
+                <div class="settings-panel" id={`settings-panel-${page.id}`} role="tabpanel"
+                  aria-labelledby={`settings-tab-${page.id}`} hidden={settingsPage !== page.id}>
+                  {#if settingsPage === page.id}
+                    {@render settingsContent()}
                   {/if}
-                  <section class="settings-section devices">
-                    <h2>Paired devices</h2>
-                    <div class="button-row"><button class="secondary small" onclick={makeCode}>Generate pairing code</button>
-                      {#if isWidget}<button class="secondary small" onclick={() => platform?.reload()}><Icon name="reload" size={15} />Reload Assistant</button>{/if}
-                      {#if !isWidget && 'Notification' in window}<button class="secondary small" onclick={() => Notification.requestPermission().then((permission) => settingsNotice = permission === 'granted' ? 'Notifications enabled.' : 'Notification permission was not granted.')}>Enable notifications</button>{/if}
-                    </div>
-                    {#if issuedCode}
-                      {#key issuedCode.code}<PairingInvite invite={issuedCode} />{/key}
-                    {/if}
-                    {#each devices.filter((entry) => !entry.revoked) as entry (entry.id)}
-                      <div class="device-row"><Icon name="device" size={18}/><span>{entry.name}{entry.id === deviceId ? ' · This device' : ''}</span><button class="text-button small" onclick={() => revoke(entry.id)}>Revoke</button></div>
-                    {/each}
-                  </section>
-                {:else if edit}
-                  <form id="profile-settings" onsubmit={(event) => { event.preventDefault(); void saveProfile(false); }}>
-                    {#if settingsPage === 'profile'}
-                      <section class="settings-section" aria-labelledby="profile-heading">
-                        <h2 id="profile-heading" class="sr-only">Profile</h2>
-                        {#if editProvider?.defaults && !fixedVoices}
-                          <label class="field-label profile-voice">Voice ID
-                            <Picker label="Voice ID" editable listId="voice-suggestions" value={voiceInput} placeholder="Model default"
-                              options={voiceOptions.map((value) => ({ value }))}
-                              onInput={changeVoice} onChange={changeVoice} />
-                          </label>
-                        {:else}
-                          <label class="field-label profile-voice">Voice
-                            <Picker label="Voice" value={voiceOptions.includes(voiceInput) ? voiceInput : 'default'}
-                              options={[{ value: 'default', label: 'Provider default' }, ...voiceOptions.filter((name) => name !== 'default')
-                                .map((value) => ({ value, label: speechModels?.voiceLabels?.[value] }))]}
-                              onChange={changeVoice} />
-                          </label>
-                        {/if}
-                        {#if fixedVoices && window.fhoneLocalVoice}
-                          <div class="button-row">
-                            <button class="secondary small" type="button" disabled={voiceSampleBusy} onclick={() => sampleProfileVoice(true)}>Import voice</button>
-                            <button class="secondary small" type="button" disabled={voiceSampleBusy} onclick={() => sampleProfileVoice(false)}>Play sample</button>
-                          </div>
-                          {#if voiceSampleBusy}<p class="field-help" role="status">Preparing your voice sample…</p>{/if}
-                          {#if voiceSampleUrl}<audio bind:this={voiceSamplePlayer} src={voiceSampleUrl} controls aria-label="Local voice sample"></audio>{/if}
-                        {/if}
-                        <label class="field-label">Persona prompt<textarea bind:value={edit.persona.style} maxlength="2000" rows="2"></textarea></label>
-                        <div class="profile-basics">
-                          <label class="field-label">Name<input bind:value={edit.name} maxlength="80" required /></label>
-                          <label class="field-label">Language<input bind:value={edit.persona.language} maxlength="40" placeholder="en-US" /></label>
-                        </div>
-                        <details class="appearance-settings">
-                          <summary>Appearance</summary>
-                          <div>
-                            <label class="field-label">Visualization
-                              <Picker label="Visualization" value={edit.appearance.visualization}
-                                options={[{ value: 'dual-waveform', label: 'Dual waveform' }, { value: 'minimal', label: 'Minimal icon' }, { value: 'portrait', label: 'Portrait' }]}
-                                onChange={(value) => { if (edit) edit.appearance.visualization = value as Profile['appearance']['visualization']; }} />
-                            </label>
-                            <div class="button-row colors"><label class="field-label">Input color<input type="color" bind:value={edit.appearance.inputColor}/></label><label class="field-label">Output color<input type="color" bind:value={edit.appearance.outputColor}/></label></div>
-                          </div>
-                        </details>
-                        <div class="profile-files button-row">
-                          <button class="text-button small" type="button" onclick={exportProfile}>Export JSON</button>
-                          <label class="text-button small import">Import JSON<input type="file" accept=".json,application/json" onchange={importProfile} /></label>
-                        </div>
-                      </section>
-                    {:else if settingsPage === 'audio'}
-                      <section class="settings-section">
-                        <h2>Speech models</h2>
-                        <label class="field-label">Voice provider
-                          <Picker label="Voice provider" value={editProvider?.id ?? ''}
-                            options={[...(!editProvider ? [{ value: '', label: 'Choose or add a speech connection' }] : []),
-                              ...providers.map((entry) => ({ value: entry.id, label: entry.name ?? `${entry.id} · ${entry.location}` }))]}
-                            onChange={changeVoiceProvider} />
-                        </label>
-                        {#if addingSpeech}
-                          <SpeechProviderForm onAdd={registerSpeech} onCancel={() => addingSpeech = false} />
-                        {:else}
-                          <div><button class="secondary small" type="button" onclick={() => addingSpeech = true}>Add speech endpoints</button></div>
-                        {/if}
-                        {#if editProvider?.defaults}
-                          {#each modelFields as field (field.key)}
-                            <label class="field-label">{field.label}
-                              <Picker label={field.label} editable listId={field.key} value={edit.voice.models?.[field.key] ?? ''}
-                                placeholder={editProvider.defaults[field.key]}
-                                options={(speechModels?.[field.kind] ?? [editProvider.defaults[field.key]]).flatMap((model) => model ? [{ value: model }] : [])}
-                                onChange={(value) => changeModel(field.key, value.trim() || undefined)} />
-                            </label>
-                          {/each}
-                        {/if}
-                      </section>
-                      <section class="settings-section">
-                        <h2>Listening</h2>
-                        <label class="field-label">{audioInputLabel}
-                          <Picker label={audioInputLabel} value={displayedInput} disabled={isAndroid && (opening || switchingInput)}
-                            options={[{ value: '', label: 'System default' }, ...audioDevices.filter((item) => item.kind === 'audioinput' && item.deviceId && (!phoneInputs.speaker || item.deviceId !== 'default'))
-                              .map((item, index) => ({ value: item.deviceId, label: item.deviceId === phoneInputs.earpiece ? 'Phone earpiece' : item.label || `Microphone ${index + 1}` }))]}
-                            onChange={chooseAudioInput} />
-                        </label>
-                        {#if isAndroid && !phoneInputs.speaker}
-                          <small>{voice ? 'Android is managing the audio route.' : 'Start a voice conversation to load the phone’s audio routes.'}</small>
-                        {/if}
-                        {#if isAndroid && !isWidget}
-                          <div class="speaker-volume">
-                            <label class="field-label">
-                              <span class="speaker-volume-label">Speaker volume <span aria-hidden="true">{speakerVolume}%</span></span>
-                              <input type="range" min="0" max="100" step="1" value={speakerVolume}
-                                aria-valuetext={`${speakerVolume}%`} aria-describedby="speaker-volume-hint"
-                                oninput={(event) => {
-                                  speakerVolume = event.currentTarget.valueAsNumber;
-                                  localStorage.setItem(speakerVolumeKey, String(speakerVolume));
-                                }} />
-                            </label>
-                            <small id="speaker-volume-hint">Applies in Speaker mode.</small>
-                          </div>
-                        {/if}
-                        <label class="field-label">Speakers
-                          <Picker label="Speakers" value={outputDevice}
-                            options={[{ value: '', label: 'System default' }, ...audioDevices.filter((item) => item.kind === 'audiooutput' && item.deviceId)
-                              .map((item, index) => ({ value: item.deviceId, label: item.label || `Speakers ${index + 1}` }))]}
-                            onChange={(value) => { outputDevice = value; saveDeviceOptions(); }} />
-                        </label>
-                        {#if editProvider?.defaults}
-                          <label class="field-label">End-of-turn pause (ms)
-                            <input type="number" min="200" max="3000" step="1" value={edit.voice.models?.endSilenceMs ?? ''} placeholder={String(editProvider.defaults.endSilenceMs)}
-                              onchange={(event) => changeModel('endSilenceMs', event.currentTarget.value === '' ? undefined : event.currentTarget.valueAsNumber)} />
-                          </label>
-                          <label class="field-label">Speech needed to interrupt (ms)
-                            <input type="number" min="64" max="1000" step="1" value={edit.voice.models?.minSpeechMs ?? ''} placeholder={String(editProvider.defaults.minSpeechMs)}
-                              onchange={(event) => changeModel('minSpeechMs', event.currentTarget.value === '' ? undefined : event.currentTarget.valueAsNumber)} />
-                          </label>
-                        {/if}
-                      </section>
-                    {:else}
-                      <section class="settings-section">
-                        <h2>Connection</h2>
-                        <label class="field-label">OpenCode instance
-                          <Picker label="OpenCode instance" value={edit.delegation.instanceId ?? ''} onChange={changeInstance}
-                            options={[{ value: '', label: projectInstances[editedProject]
-                              ? `${instances.find((item) => item.id === projectInstances[editedProject])?.name ?? 'Project'} (project default)` : 'Choose an OpenCode instance' },
-                              ...instances.map(({ id, name }) => ({ value: id, label: name }))]} />
-                          {#if editInstance}<small class="instance-url">{editInstance.url}</small>{/if}
-                        </label>
-                        {#if addingInstance}
-                          <OpenCodeConnectionForm onAdd={registerInstance} onCancel={() => addingInstance = false} />
-                        {:else}
-                          <div><button class="secondary small" type="button" onclick={() => addingInstance = true}>Add OpenCode instance</button></div>
-                        {/if}
-                        <label class="field-label">Default project
-                          <Picker label="Default project" value={edit.delegation.defaultProject} options={projects.map((value) => ({ value }))}
-                            onChange={(value) => { if (edit) edit.delegation.defaultProject = value; }} />
-                        </label>
-                        {#if editInstance}
-                          <label class="field-label">Working directory
-                            <input value={edit.delegation.directory ?? ''} placeholder={agents?.directory ?? 'Instance default'} spellcheck="false" maxlength="500"
-                              onchange={(event) => { if (edit) edit.delegation.directory = event.currentTarget.value.trim() || undefined; }} />
-                          </label>
-                        {/if}
-                        <label class="field-label">Agent ID
-                          <Picker label="Agent ID" editable listId="agent-suggestions" value={edit.delegation.agents?.[editedProject] ?? ''}
-                            placeholder={agents?.defaultAgent ?? (editInstance ? 'Instance default' : configuredAgents[editedProject] ?? 'Project default')}
-                            onChange={changeAgent} disabled={agents?.type === 'guardian'}
-                            options={(agents?.agents ?? []).map((entry) => ({ value: entry.id, label: entry.model ? `${entry.name} · ${entry.model}` : entry.name }))} />
-                        </label>
-                        {#if editInstance}
-                          {@const model = edit.delegation.models?.[editedProject]}
-                          {@const defaultModel = agents?.defaultModel}
-                          <label class="field-label">Agent model
-                            <Picker label="Agent model" editable listId="agent-models" describedBy="agent-model-help"
-                              value={model ? model.providerID.trim() ? `${model.providerID}/${model.id}` : model.id : ''}
-                              placeholder={defaultModel ? `${defaultModel.providerID}/${defaultModel.id}` : 'Agent default'}
-                              options={(agents?.models ?? []).map((entry) => ({ value: `${entry.providerID}/${entry.id}`, label: entry.name }))}
-                              onChange={changeAgentModel} />
-                            <small id="agent-model-help">OpenCode uses this model for new conversations and tasks.</small>
-                          </label>
-                        {/if}
-                        {#if agents?.type === 'guardian'}<p class="field-help">The Guardian credential selects the agent and its model.</p>{:else if agents && !agents.available}<p class="field-help">The project agent catalog is offline.</p>{/if}
-                        {#if !editProvider?.defaults}
-                          <label class="field-label">Task announcements
-                            <Picker label="Task announcements" value={edit.delegation.progressUpdates}
-                              options={[{ value: 'meaningful', label: 'Progress and results' }, { value: 'results', label: 'Results' }]}
-                              onChange={(value) => { if (edit) edit.delegation.progressUpdates = value as Profile['delegation']['progressUpdates']; }} />
-                          </label>
-                        {/if}
-                      </section>
-                    {/if}
-                  </form>
-                {/if}
-              </div>
-              {#if settingsNotice}<p role="status" class="notice">{settingsNotice}</p>{/if}
-              {#if edit && settingsPage !== 'devices'}
-                <footer class="settings-actions button-row">
-                  <button class="primary small" type="submit" form="profile-settings">Save profile</button>
-                  <button class="secondary small" type="button" onclick={() => saveProfile(true)}>Save as new</button>
-                </footer>
-              {/if}
+                </div>
+              {/each}
             </div>
           </div>
         </section>
@@ -1510,3 +1357,249 @@
     </main>
   </div>
 {/if}
+
+{#snippet settingsContent()}
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users can focus and scroll the settings pane.) -->
+  <div class="body-scroll settings-content" role="region" aria-label="Settings content" tabindex="0">
+    {#if settingsPage === 'devices'}
+      <section class="settings-section">
+        <h2>Paired devices</h2>
+        <div class="button-row"><button class="secondary small" onclick={makeCode}>Generate pairing code</button></div>
+        {#if issuedCode}
+          {#key issuedCode.code}<PairingInvite invite={issuedCode} />{/key}
+        {/if}
+        {#each devices.filter((entry) => !entry.revoked) as entry (entry.id)}
+          <div class="device-row">
+            <Icon name="device" size={18}/>
+            <span>{entry.name}{#if entry.id === deviceId}<small>This device</small>{/if}</span>
+            <button class="text-button small" aria-label={`Revoke ${entry.name}`} onclick={() => revoke(entry.id)}>Revoke</button>
+          </div>
+        {/each}
+      </section>
+      {#if isWidget || canRequestFullscreen || 'Notification' in window}
+        <section class="settings-section">
+          <h2>On this device</h2>
+          <div class="button-row">
+            {#if canRequestFullscreen && !isWidget}
+              <button class="secondary small" onclick={toggleFullscreen}>{fullscreen ? 'Exit full screen' : 'Full screen'}</button>
+            {/if}
+            {#if isWidget}
+              <button class="secondary small" onclick={() => platform?.reload()}><Icon name="reload" size={15} />Reload Assistant</button>
+            {:else if 'Notification' in window}
+              <button class="secondary small" onclick={() => Notification.requestPermission().then((permission) => settingsNotice = permission === 'granted' ? 'Notifications enabled.' : 'Notification permission was not granted.')}>Enable notifications</button>
+            {/if}
+          </div>
+        </section>
+      {/if}
+    {:else if edit}
+      <div class="settings-context">
+        <label class="field-label">Active profile
+          <Picker label="Active profile" value={editId} options={profileOptions}
+            onChange={(value) => { selectProfile(value); prepareEdit(value); }} />
+        </label>
+      </div>
+      <form id="profile-settings" onsubmit={(event) => { event.preventDefault(); void saveProfile(false); }}>
+        {#if settingsPage === 'profile'}
+          <section class="settings-section settings-identity">
+            <h2>Assistant identity</h2>
+            <div class="settings-fields profile-basics">
+              <label class="field-label">Name<input bind:value={edit.name} maxlength="80" required /></label>
+              <label class="field-label">Language<input bind:value={edit.persona.language} maxlength="40" placeholder="en-US" /></label>
+            </div>
+            <label class="field-label">Spoken names (optional)
+              <input bind:value={edit.spokenName} maxlength="240" placeholder={edit.name} />
+              <small>Separate alternate spellings with commas.</small>
+            </label>
+          </section>
+          <section class="settings-section">
+            <h2>Voice &amp; persona</h2>
+            {#if editProvider?.defaults && !fixedVoices}
+              <label class="field-label">Voice ID
+                <Picker label="Voice ID" editable listId="voice-suggestions" value={voiceInput} placeholder="Model default"
+                  options={voiceOptions.map((value) => ({ value }))}
+                  onInput={changeVoice} onChange={changeVoice} />
+              </label>
+            {:else}
+              <label class="field-label">Voice
+                <Picker label="Voice" value={voiceOptions.includes(voiceInput) ? voiceInput : 'default'}
+                  options={[{ value: 'default', label: 'Provider default' }, ...voiceOptions.filter((name) => name !== 'default')
+                    .map((value) => ({ value, label: speechModels?.voiceLabels?.[value] }))]}
+                  onChange={changeVoice} />
+              </label>
+            {/if}
+            {#if fixedVoices && window.fhoneLocalVoice}
+              <div class="button-row">
+                <button class="secondary small" type="button" disabled={voiceSampleBusy} onclick={() => sampleProfileVoice(true)}>Import voice</button>
+                <button class="secondary small" type="button" disabled={voiceSampleBusy} onclick={() => sampleProfileVoice(false)}>Play sample</button>
+              </div>
+              {#if voiceSampleBusy}<p class="field-help" role="status">Preparing your voice sample…</p>{/if}
+              {#if voiceSampleUrl}<audio bind:this={voiceSamplePlayer} src={voiceSampleUrl} controls aria-label="Local voice sample"></audio>{/if}
+            {/if}
+            <label class="field-label">Persona prompt<textarea bind:value={edit.persona.style} maxlength="2000" rows="2"></textarea></label>
+          </section>
+          <section class="settings-section settings-disclosure">
+            <details>
+              <summary><h2>Appearance</h2></summary>
+              <div>
+                <label class="field-label">Visualization
+                  <Picker label="Visualization" value={edit.appearance.visualization}
+                    options={[{ value: 'dual-waveform', label: 'Dual waveform' }, { value: 'minimal', label: 'Minimal icon' }, { value: 'portrait', label: 'Portrait' }]}
+                    onChange={(value) => { if (edit) edit.appearance.visualization = value as Profile['appearance']['visualization']; }} />
+                </label>
+                <div class="button-row colors"><label class="field-label">Input color<input type="color" bind:value={edit.appearance.inputColor}/></label><label class="field-label">Output color<input type="color" bind:value={edit.appearance.outputColor}/></label></div>
+              </div>
+            </details>
+          </section>
+          <section class="settings-section">
+            <h2>Profile files</h2>
+            <div class="button-row">
+              <button class="secondary small" type="button" onclick={exportProfile}>Export JSON</button>
+              <label class="secondary small import">Import JSON<input type="file" accept=".json,application/json" onchange={importProfile} /></label>
+            </div>
+          </section>
+        {:else if settingsPage === 'audio'}
+          <section class="settings-section">
+            <h2>Speech models</h2>
+            <label class="field-label">Voice provider
+              <Picker label="Voice provider" value={editProvider?.id ?? ''}
+                options={[...(!editProvider ? [{ value: '', label: 'Choose or add a speech connection' }] : []),
+                  ...providers.map((entry) => ({ value: entry.id, label: entry.name ?? `${entry.id} · ${entry.location}` }))]}
+                onChange={changeVoiceProvider} />
+            </label>
+            {#if addingSpeech}
+              <SpeechProviderForm onAdd={registerSpeech} onCancel={() => addingSpeech = false} />
+            {:else}
+              <div><button class="secondary small" type="button" onclick={() => addingSpeech = true}>Add speech endpoints</button></div>
+            {/if}
+            {#if editProvider?.defaults}
+              <div class="settings-fields">
+                {#each modelFields as field (field.key)}
+                  <label class="field-label">{field.label}
+                    <Picker label={field.label} editable listId={field.key} value={edit.voice.models?.[field.key] ?? ''}
+                      placeholder={editProvider.defaults[field.key]}
+                      options={(speechModels?.[field.kind] ?? [editProvider.defaults[field.key]]).flatMap((model) => model ? [{ value: model }] : [])}
+                      onChange={(value) => changeModel(field.key, value.trim() || undefined)} />
+                  </label>
+                {/each}
+              </div>
+            {/if}
+          </section>
+          {#if editProvider?.defaults}
+            <section class="settings-section">
+              <h2>Turn detection</h2>
+              <div class="settings-fields">
+                <label class="field-label">End-of-turn pause (ms)
+                  <input type="number" min="200" max="3000" step="1" value={edit.voice.models?.endSilenceMs ?? ''} placeholder={String(editProvider.defaults.endSilenceMs)}
+                    onchange={(event) => changeModel('endSilenceMs', event.currentTarget.value === '' ? undefined : event.currentTarget.valueAsNumber)} />
+                </label>
+                <label class="field-label">Speech needed to interrupt (ms)
+                  <input type="number" min="64" max="1000" step="1" value={edit.voice.models?.minSpeechMs ?? ''} placeholder={String(editProvider.defaults.minSpeechMs)}
+                    onchange={(event) => changeModel('minSpeechMs', event.currentTarget.value === '' ? undefined : event.currentTarget.valueAsNumber)} />
+                </label>
+              </div>
+            </section>
+          {/if}
+        {:else}
+          <section class="settings-section">
+            <h2>Connection</h2>
+            <label class="field-label">OpenCode instance
+              <Picker label="OpenCode instance" value={edit.delegation.instanceId ?? ''} onChange={changeInstance}
+                options={[{ value: '', label: projectInstances[editedProject]
+                  ? `${instances.find((item) => item.id === projectInstances[editedProject])?.name ?? 'Project'} (project default)` : 'Choose an OpenCode instance' },
+                  ...instances.map(({ id, name }) => ({ value: id, label: name }))]} />
+              {#if editInstance}<small class="instance-url">{editInstance.url}</small>{/if}
+            </label>
+            {#if addingInstance}
+              <OpenCodeConnectionForm onAdd={registerInstance} onCancel={() => addingInstance = false} />
+            {:else}
+              <div><button class="secondary small" type="button" onclick={() => addingInstance = true}>Add OpenCode instance</button></div>
+            {/if}
+            <label class="field-label">Default project
+              <Picker label="Default project" value={edit.delegation.defaultProject} options={projects.map((value) => ({ value }))}
+                onChange={(value) => { if (edit) edit.delegation.defaultProject = value; }} />
+            </label>
+            {#if editInstance}
+              <label class="field-label">Working directory
+                <input value={edit.delegation.directory ?? ''} placeholder={agents?.directory ?? 'Instance default'} spellcheck="false" maxlength="500"
+                  onchange={(event) => { if (edit) edit.delegation.directory = event.currentTarget.value.trim() || undefined; }} />
+              </label>
+            {/if}
+          </section>
+          <section class="settings-section">
+            <h2>Agent defaults</h2>
+            <label class="field-label">Agent ID
+              <Picker label="Agent ID" editable listId="agent-suggestions" value={edit.delegation.agents?.[editedProject] ?? ''}
+                placeholder={agents?.defaultAgent ?? (editInstance ? 'Instance default' : configuredAgents[editedProject] ?? 'Project default')}
+                onChange={changeAgent} disabled={agents?.type === 'guardian'}
+                options={(agents?.agents ?? []).map((entry) => ({ value: entry.id, label: entry.model ? `${entry.name} · ${entry.model}` : entry.name }))} />
+            </label>
+            {#if editInstance}
+              {@const model = edit.delegation.models?.[editedProject]}
+              {@const defaultModel = agents?.defaultModel}
+              <label class="field-label">Agent model
+                <Picker label="Agent model" editable listId="agent-models" describedBy="agent-model-help"
+                  value={model ? model.providerID.trim() ? `${model.providerID}/${model.id}` : model.id : ''}
+                  placeholder={defaultModel ? `${defaultModel.providerID}/${defaultModel.id}` : 'Agent default'}
+                  options={(agents?.models ?? []).map((entry) => ({ value: `${entry.providerID}/${entry.id}`, label: entry.name }))}
+                  onChange={changeAgentModel} />
+                <small id="agent-model-help">OpenCode uses this model for new conversations and tasks.</small>
+              </label>
+            {/if}
+            {#if agents?.type === 'guardian'}<p class="field-help">The Guardian credential selects the agent and its model.</p>{:else if agents && !agents.available}<p class="field-help">The project agent catalog is offline.</p>{/if}
+            {#if !editProvider?.defaults}
+              <label class="field-label">Task announcements
+                <Picker label="Task announcements" value={edit.delegation.progressUpdates}
+                  options={[{ value: 'meaningful', label: 'Progress and results' }, { value: 'results', label: 'Results' }]}
+                  onChange={(value) => { if (edit) edit.delegation.progressUpdates = value as Profile['delegation']['progressUpdates']; }} />
+              </label>
+            {/if}
+          </section>
+        {/if}
+      </form>
+      {#if settingsPage === 'audio'}
+        <section class="settings-section">
+          <h2>Microphone &amp; speakers</h2>
+          <p class="field-help">Changes here apply to this device immediately.</p>
+          <label class="field-label">{audioInputLabel}
+            <Picker label={audioInputLabel} value={displayedInput} disabled={isAndroid && (opening || switchingInput)}
+              options={[{ value: '', label: 'System default' }, ...audioDevices.filter((item) => item.kind === 'audioinput' && item.deviceId && (!phoneInputs.speaker || item.deviceId !== 'default'))
+                .map((item, index) => ({ value: item.deviceId, label: item.deviceId === phoneInputs.earpiece ? 'Phone earpiece' : item.label || `Microphone ${index + 1}` }))]}
+              onChange={chooseAudioInput} />
+          </label>
+          {#if isAndroid && !phoneInputs.speaker}
+            <small>{voice ? 'Android is managing the audio route.' : 'Start a voice conversation to load the phone’s audio routes.'}</small>
+          {/if}
+          {#if isAndroid && !isWidget}
+            <div class="speaker-volume">
+              <label class="field-label">
+                <span class="speaker-volume-label">Speaker volume <span aria-hidden="true">{speakerVolume}%</span></span>
+                <input type="range" min="0" max="100" step="1" value={speakerVolume}
+                  aria-valuetext={`${speakerVolume}%`} aria-describedby="speaker-volume-hint"
+                  oninput={(event) => {
+                    speakerVolume = event.currentTarget.valueAsNumber;
+                    localStorage.setItem(speakerVolumeKey, String(speakerVolume));
+                  }} />
+              </label>
+              <small id="speaker-volume-hint">Applies in Speaker mode.</small>
+            </div>
+          {/if}
+          <label class="field-label">Speakers
+            <Picker label="Speakers" value={outputDevice}
+              options={[{ value: '', label: 'System default' }, ...audioDevices.filter((item) => item.kind === 'audiooutput' && item.deviceId)
+                .map((item, index) => ({ value: item.deviceId, label: item.label || `Speakers ${index + 1}` }))]}
+              onChange={(value) => { outputDevice = value; saveDeviceOptions(); }} />
+          </label>
+        </section>
+      {/if}
+    {:else}
+      <p class="settings-section field-help">{connection === 'connecting' ? 'Loading profiles…' : 'No assistant profile is available.'}</p>
+    {/if}
+  </div>
+  <p role="status" class="settings-status">{settingsNotice}</p>
+  {#if edit && settingsPage !== 'devices'}
+    <footer class="settings-actions button-row">
+      <button class="primary small" type="submit" form="profile-settings">Save profile</button>
+      <button class="secondary small" type="button" onclick={() => saveProfile(true)}>Save as new</button>
+    </footer>
+  {/if}
+{/snippet}

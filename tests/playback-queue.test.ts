@@ -18,18 +18,20 @@ function fixture() {
   const tasks = new Map<() => void, number>();
   const commands: CommandInput[] = [];
   const heard: number[] = [];
+  const speakers: string[] = [];
   let stops = 0;
   const queue = new PlaybackQueue({
     send(command) { commands.push(command); return true; },
     play(pcm) { heard.push(pcm[0]); },
     stop() { stops++; },
-    changed() {}
+    changed() {},
+    started(id) { speakers.push(id); }
   }, {
     now: () => time,
     after(ms, callback) { tasks.set(callback, time + ms); return () => { tasks.delete(callback); }; }
   });
   return {
-    queue, commands, heard, stops: () => stops,
+    queue, commands, heard, speakers, stops: () => stops,
     add(id: string, conversationId: string) { queue.add({ responseId: id, conversationId, profileId: conversationId, rate: 24_000 }); },
     play(id: string) {
       const command = commands.findLast((entry) => entry.type === 'speech.play');
@@ -96,14 +98,51 @@ test('lets a waiting response advance when the follow-up has no speech ready', (
   f.play('b');
 });
 
+test('gives the named assistant priority without losing the previous speaker’s queued reply', () => {
+  const f = fixture();
+  f.queue.focus('April');
+  f.queue.speechStarted('April', 'to-rhiza');
+  f.add('a', 'April');
+  f.queue.speechStopped('to-rhiza');
+  f.queue.inputResolved('to-rhiza', true, 'Rhiza');
+  expect(f.queue.inputFrame(quiet)).toBe('Rhiza');
+  expect(f.commands).toEqual([]);
+  f.add('b', 'Rhiza');
+  const reply = f.play('b');
+  f.queue.audio(reply, Int16Array.of(2));
+  f.queue.drained();
+  f.queue.ended(reply);
+  f.advance(999);
+  expect(f.play('b')).toBe(reply);
+  f.advance(1);
+  f.queue.audio(f.play('a'), Int16Array.of(1));
+  expect(f.heard).toEqual([2, 1]);
+});
+
+test('leaves room for the user to speak after a name-only switch', () => {
+  const f = fixture();
+  f.queue.focus('April');
+  f.queue.speechStarted('April', 'switch');
+  f.add('a', 'April');
+  f.queue.speechStopped('switch');
+  f.queue.inputResolved('switch', false, 'Rhiza');
+  f.advance(999);
+  expect(f.queue.inputFrame(quiet)).toBe('Rhiza');
+  expect(f.commands).toEqual([]);
+  f.advance(1);
+  f.play('a');
+});
+
 test('discards late audio after a retry or interruption and retains other responses', () => {
   const f = fixture();
   f.queue.focus('April');
   f.add('b', 'Rhiza');
   const first = f.play('b');
+  expect(f.speakers).toEqual([]);
   expect(f.queue.inputFrame(onset)).toBe('April');
   expect(f.commands.at(-1)).toEqual({ type: 'speech.release', playbackId: first, retry: true });
   f.queue.audio(first, Int16Array.of(1));
+  expect(f.speakers).toEqual([]);
   f.advance(260);
   const retry = f.play('b');
   expect(retry).not.toBe(first);
@@ -112,6 +151,7 @@ test('discards late audio after a retry or interruption and retains other respon
   f.queue.speechStarted('Rhiza', 'barge-in');
   f.queue.audio(retry, Int16Array.of(3));
   expect(f.heard).toEqual([2]);
+  expect(f.speakers).toEqual(['Rhiza']);
   expect(f.stops()).toBe(1);
   f.queue.inputResolved('barge-in', false);
   f.advance(1_000);

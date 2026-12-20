@@ -31,6 +31,7 @@ export class PlaybackQueue {
     play(pcm: Int16Array, rate: number): void;
     stop(): void;
     changed(target: string | undefined, waiting: number): void;
+    started(conversationId: string): void;
   }, private time = clock) {}
   get active() { return this.output?.started === true; }
   get listening() { return Boolean(this.recording); }
@@ -70,12 +71,14 @@ export class PlaybackQueue {
     this.report();
   }
 
-  inputResolved(utteranceId: string, accepted: boolean) {
+  inputResolved(utteranceId: string, accepted: boolean, target?: string) {
     const conversationId = this.inputs.get(utteranceId);
     if (!conversationId) return;
     this.inputs.delete(utteranceId);
     if (this.recording === utteranceId) this.recording = undefined;
-    if (accepted) this.priority = { conversationId, until: this.time.now() + followUpWindow, after: this.order };
+    if (target) this.target = target;
+    if (accepted) this.priority = { conversationId: target ?? conversationId, until: this.time.now() + followUpWindow, after: this.order };
+    else if (target) this.candidateUntil = Math.max(this.candidateUntil, this.time.now() + replyWindow);
     this.report();
     this.pump();
   }
@@ -118,6 +121,7 @@ export class PlaybackQueue {
     if (!output.started) {
       output.started = true;
       this.focus(output.entry.conversationId);
+      this.hooks.started(output.entry.conversationId);
     }
     output.drained = false;
     this.hooks.play(pcm, output.entry.rate);

@@ -184,7 +184,7 @@ export function createGateway(initialConfig: Config, store: Store, options: {
     switch (command.type) {
       case 'session.start':
         try {
-          await sessions.start(device, command.profileId ?? 'default', command.audio, command.takeover, command.cloud, command.resume, command.queuedPlayback);
+          await sessions.start(device, command.profileId ?? 'default', command);
         } catch (error) {
           send(ws, freshEvent('error', { code: 'session.start_failed', message: error instanceof Error ? error.message : 'Could not start the conversation.' }));
         }

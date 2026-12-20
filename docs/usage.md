@@ -10,13 +10,15 @@ If the selected assistant already has an active conversation on another paired d
 
 ## Choose an assistant and voice
 
-Use the assistant picker in **Voice** or **Transcript** to switch profiles. Switching profiles ends the active voice conversation and sends your next message to the selected assistant.
+Use the assistant picker in **Voice** or **Transcript** to switch profiles. With separate speech services or built-in local speech, you can also say the assistant’s name while the microphone is on.
 
 In **Settings → OpenCode**, choose an instance and optionally set its working directory, agent, or provider and model. Profiles can share one OpenCode instance. Connection, agent, and model changes apply to the next conversation.
 
 In **Settings → Profile**, edit the **Persona prompt**, language, and **Voice ID**. **Settings → Audio** controls the speech provider and models, microphone, speakers, and listening settings. You can type model IDs even when a provider has no catalog. Voice and persona changes apply on the next turn.
 
-During an OpenCode voice conversation, use the assistant picker to talk to another profile. Earlier conversations stay open and their replies queue on the same device. Fhone leaves about a second between speakers. If you speak during that pause, it holds the queue and sends your message to the assistant shown beside the mic. Your follow-up gets up to three seconds to start replying before other ready replies can play. **End conversation** closes the selected conversation.
+Say “April, check the build” and then “Rhiza, what’s next on the roadmap?” Each request goes to the assistant you address, even if another assistant is still working. “Switch to April” selects April without sending a message. Name one assistant per request. If transcription spells an assistant’s name in different ways, enter the alternate spellings in **Settings → Profile → Spoken names**, separated by commas.
+
+Each assistant keeps its own OpenCode conversation. Switching back resumes the open conversation or the most recent one that device used for that profile. Replies share a queue with about one second between speakers. The assistant picker and transcript follow the reply as it starts playing. Speak during the pause to hold the queue. A follow-up without a name goes to the assistant shown beside the mic, and its reply gets up to three seconds to start before other ready replies play. **End conversation** closes the selected conversation.
 
 With the desktop’s built-in speech provider, use **Settings → Profile → Voice** to choose a voice. **Import voice** accepts a 1–30 second WAV and plays a synthesized preview. Use a clear recording of one speaker. Fhone keeps the recording on the desktop running Pocket TTS. Select **Save profile** to apply the voice to that profile. **Provider default** uses the voice chosen during setup.
 
