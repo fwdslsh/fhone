@@ -21,7 +21,7 @@ jobs:
       - run: bun run check
       - run: bun run build
       - run: bun scripts/package-opencode.ts
-      - run: bun test tests/gateway.test.ts
+      - run: bun run test
       - run: npm --prefix packages/desktop test
       - run: bunx playwright install --with-deps chromium
       - run: bun run test:browser

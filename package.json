@@ -8,7 +8,7 @@
     "package:opencode": "bun run build && bun scripts/package-opencode.ts",
     "start": "bun packages/gateway/src/main.ts",
     "check": "bun scripts/check-boundaries.ts && tsc --noEmit && bun run --cwd packages/web check",
-    "test": "bun test tests/gateway.test.ts",
+    "test": "bun test tests/gateway.test.ts tests/playback-queue.test.ts",
     "test:browser": "playwright test"
   },
   "overrides": {

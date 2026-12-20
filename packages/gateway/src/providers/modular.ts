@@ -2,6 +2,7 @@ import type { Endpoint, ModularConfig } from '../config';
 import { AgentRejected, AsyncQueue, type VoiceEvent, type VoiceProvider, type VoiceSession, type VoiceSessionConfig } from '../contracts';
 import { openVad, sampleRate, samplesPerFrame } from './audio';
 import { speechRequest, transcriptionRequest } from './media.mjs';
+import { SpokenResponse } from './spoken-response';
 
 const outputRate = 24_000;
 const frameMs = samplesPerFrame * 1000 / sampleRate;
@@ -55,8 +56,12 @@ export class ModularSession implements VoiceSession {
   private voiced = 0;
   private silence = 0;
   private utterance: Packet[] = [];
+  private utteranceId?: string;
   private userSpeaking = false;
   private preRoll: Packet[] = [];
+  private transcriptions = Promise.resolve();
+  private pendingTranscriptions = 0;
+  private transcriptionLifetime = new AbortController();
 
   constructor(
     private config: ModularConfig, private session: VoiceSessionConfig,
@@ -68,7 +73,9 @@ export class ModularSession implements VoiceSession {
     this.session.audio = enabled;
   }
 
-  resetInput() {
+  setQueuedPlayback(enabled: boolean) { this.session.queuedPlayback = enabled; }
+
+  resetInput(discardPending = false) {
     this.inputGeneration++;
     this.packets = [];
     this.pending = new Int16Array(0);
@@ -76,6 +83,11 @@ export class ModularSession implements VoiceSession {
     this.preRoll = this.utterance = [];
     this.voiced = this.silence = 0;
     this.userSpeaking = false;
+    this.utteranceId = undefined;
+    if (discardPending) {
+      this.transcriptionLifetime.abort();
+      this.transcriptionLifetime = new AbortController();
+    }
   }
 
   sendAudio(pcm: Int16Array, playback = false) {
@@ -109,23 +121,29 @@ export class ModularSession implements VoiceSession {
           this.voiced = speech ? this.voiced + frameMs : Math.max(0, this.voiced - 2 * frameMs);
           if (this.voiced < this.config.minSpeechMs) continue;
           this.userSpeaking = true;
+          this.utteranceId = this.session.queuedPlayback ? crypto.randomUUID() : undefined;
           this.utterance = this.preRoll;
           this.preRoll = [];
-          this.stopTurn(this.utterance.some((frame) => frame.playback));
-          this.events.push({ type: 'speech', speaking: true });
+          if (!this.session.queuedPlayback) this.stopTurn(this.utterance.some((frame) => frame.playback));
+          this.events.push({ type: 'speech', speaking: true, utteranceId: this.utteranceId });
           continue;
         }
         this.utterance.push(packet);
         this.silence = speech ? 0 : this.silence + frameMs;
         if (this.silence < this.config.endSilenceMs && this.utterance.length * frameMs < 25_000) continue;
         const utterance = this.utterance.slice(0, Math.max(1, this.utterance.length - Math.floor(this.silence / frameMs) + 2));
+        const utteranceId = this.utteranceId;
         this.utterance = [];
+        this.utteranceId = undefined;
         this.voiced = this.silence = 0;
         this.userSpeaking = false;
-        this.events.push({ type: 'speech', speaking: false });
-        this.turn({ utterance });
+        this.events.push({ type: 'speech', speaking: false, utteranceId });
+        if (utteranceId) this.queueTranscription(utterance, utteranceId);
+        else this.turn({ utterance });
       }
     } catch {
+      if (this.utteranceId) this.events.push({ type: 'speech.input.transcribed', utteranceId: this.utteranceId, text: '' });
+      this.resetInput();
       this.events.push({ type: 'status', available: false, message: 'Local speech detection failed.' });
     } finally { this.processing = false; }
   }
@@ -133,6 +151,31 @@ export class ModularSession implements VoiceSession {
   sendText(text: string) { this.turn({ text }); }
 
   interrupt() { this.stopTurn(true); }
+
+  private queueTranscription(utterance: Packet[], id: string) {
+    if (this.pendingTranscriptions >= 4) {
+      this.events.push({ type: 'speech.input.transcribed', utteranceId: id, text: '' });
+      return;
+    }
+    const signal = this.transcriptionLifetime.signal;
+    this.pendingTranscriptions++;
+    this.transcriptions = this.transcriptions.then(() => this.submitUtterance(utterance, id, signal))
+      .finally(() => { this.pendingTranscriptions--; });
+  }
+
+  private async submitUtterance(utterance: Packet[], utteranceId: string, signal: AbortSignal) {
+    if (signal.aborted || this.closed) return;
+    let text = '';
+    try {
+      const profile = this.session.currentProfile?.() ?? this.session.profile;
+      const stt = { ...this.config.stt, model: profile.voice.models?.transcriptionModel ?? this.config.stt.model };
+      text = await this.transcribe(utterance, stt, signal);
+    } catch (error) {
+      if (!signal.aborted) this.events.push({ type: 'status', available: true,
+        message: error instanceof Error ? error.message : 'Transcription failed.' });
+    }
+    if (!signal.aborted && !this.closed) this.events.push({ type: 'speech.input.transcribed', utteranceId, text });
+  }
 
   private stopTurn(force = false) {
     const notify = force || Boolean(this.controller || this.speaking);
@@ -147,6 +190,7 @@ export class ModularSession implements VoiceSession {
   }
   async close() {
     this.closed = true;
+    this.transcriptionLifetime.abort();
     this.stopTurn();
     this.packets = [];
     this.events.close();
@@ -196,8 +240,22 @@ export class ModularSession implements VoiceSession {
 
     let queued = '';
     let playback = Promise.resolve();
-    const queueSpeech = (part: string) => {
+    let spoken: SpokenResponse | undefined;
+    const response = () => new SpokenResponse((text, signal, output) => this.speak(text, tts, speaker, signal, output));
+    const queueSpeech = (part: string, acknowledgment = false) => {
       if (!this.session.audio || signal.aborted) return;
+      if (this.session.queuedPlayback) {
+        if (acknowledgment || !spoken) {
+          const next = response();
+          next.append(part);
+          if (acknowledgment) next.close();
+          else spoken = next;
+          this.events.push({ type: 'speech.response', response: next });
+        } else {
+          spoken.append(part);
+        }
+        return;
+      }
       playback = playback.then(async () => {
         try { if (this.session.audio) await this.speak(part, tts, speaker, signal); }
         finally { if (!signal.aborted) this.speakState(false); }
@@ -217,25 +275,31 @@ export class ModularSession implements VoiceSession {
         queueSpeech(part);
       }
     };
-    const reply = await this.session.conversation!.reply(text, signal, {
-      approvals: (approvals) => this.events.push({ type: 'conversation.approvals', approvals }),
-      workStarted: () => {
-        if (signal.aborted) return;
-        const acknowledgment = 'I’m on it.';
-        this.events.push({ type: 'transcript', speaker: 'assistant', text: acknowledgment, final: true });
-        queueSpeech(acknowledgment);
-      },
-      text: (text, endOfPart) => {
-        this.events.push({ type: 'transcript', speaker: 'assistant', text, final: false });
-        readAloud(text, endOfPart);
+    try {
+      const reply = await this.session.conversation!.reply(text, signal, {
+        approvals: (approvals) => this.events.push({ type: 'conversation.approvals', approvals }),
+        workStarted: () => {
+          if (signal.aborted) return;
+          spoken?.close();
+          spoken = undefined;
+          const acknowledgment = 'I’m on it.';
+          this.events.push({ type: 'transcript', speaker: 'assistant', text: acknowledgment, final: true });
+          queueSpeech(acknowledgment, true);
+        },
+        text: (text, endOfPart) => {
+          this.events.push({ type: 'transcript', speaker: 'assistant', text, final: false });
+          readAloud(text, endOfPart);
+        }
+      });
+      signal.throwIfAborted();
+      if (reply) {
+        this.events.push({ type: 'transcript', speaker: 'assistant', text: reply, final: true });
+        readAloud(reply, true);
       }
-    });
-    signal.throwIfAborted();
-    if (reply) {
-      this.events.push({ type: 'transcript', speaker: 'assistant', text: reply, final: true });
-      readAloud(reply, true);
+      await playback;
+    } finally {
+      spoken?.close();
     }
-    await playback;
   }
 
   private async transcribe(utterance: Packet[], stt: Endpoint, signal: AbortSignal) {
@@ -246,7 +310,7 @@ export class ModularSession implements VoiceSession {
     return typeof result.text === 'string' ? result.text.trim() : '';
   }
 
-  private async speak(text: string, tts: Endpoint, voice: string, signal: AbortSignal) {
+  private async speak(text: string, tts: Endpoint, voice: string, signal: AbortSignal, output?: (pcm: Int16Array) => Promise<void>) {
     if (!this.session.audio || !text.trim()) return;
     signal.throwIfAborted();
     const response = await speechRequest(tts, text.trim(), voice, signal);
@@ -258,10 +322,12 @@ export class ModularSession implements VoiceSession {
       else { view[0] = remainder; view.set(bytes, 1); }
       remainder = view.length % 2 ? view[view.length - 1] : undefined;
       const data = new DataView(view.buffer);
-      this.speakState(true);
+      if (!output) this.speakState(true);
       for (let start = 0; start < Math.floor(view.length / 2); start += 2048) {
         const count = Math.min(2048, Math.floor(view.length / 2) - start);
-        this.events.push({ type: 'audio', pcm: Int16Array.from({ length: count }, (_, index) => data.getInt16((start + index) * 2, true)) });
+        const pcm = Int16Array.from({ length: count }, (_, index) => data.getInt16((start + index) * 2, true));
+        if (output) await output(pcm);
+        else this.events.push({ type: 'audio', pcm });
       }
     }
   }

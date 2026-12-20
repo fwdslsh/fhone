@@ -16,6 +16,8 @@ In **Settings → OpenCode**, choose an instance and optionally set its working 
 
 In **Settings → Profile**, edit the **Persona prompt**, language, and **Voice ID**. **Settings → Audio** controls the speech provider and models, microphone, speakers, and listening settings. You can type model IDs even when a provider has no catalog. Voice and persona changes apply on the next turn.
 
+During an OpenCode voice conversation, use the assistant picker to talk to another profile. Earlier conversations stay open and their replies queue on the same device. Fhone leaves about a second between speakers. If you speak during that pause, it holds the queue and sends your message to the assistant shown beside the mic. Your follow-up gets up to three seconds to start replying before other ready replies can play. **End conversation** closes the selected conversation.
+
 With the desktop’s built-in speech provider, use **Settings → Profile → Voice** to choose a voice. **Import voice** accepts a 1–30 second WAV and plays a synthesized preview. Use a clear recording of one speaker. Fhone keeps the recording on the desktop running Pocket TTS. Select **Save profile** to apply the voice to that profile. **Provider default** uses the voice chosen during setup.
 
 On Android, use the speaker and handset icons beside **Settings** to choose speakerphone or earpiece. Adjust **Speaker volume** under **Settings → Audio**. fhone remembers the route and volume on that device.

@@ -126,29 +126,35 @@ export type ToolCall = z.infer<typeof toolCallSchema>;
 const base = { v: z.literal(1) };
 export const commandSchema = z.discriminatedUnion('type', [
   z.object({ ...base, type: z.literal('hello'), token: z.string().min(32).max(120), lastSeq: z.int().nonnegative(), instanceId: id.optional() }),
-  z.object({ ...base, type: z.literal('session.start'), audio: z.boolean().default(false), takeover: z.boolean().optional(), profileId: id.optional(), cloud: z.boolean().optional(), resume: openCodeSessionRefSchema.optional() }),
-  z.object({ ...base, type: z.literal('session.end') }),
-  z.object({ ...base, type: z.literal('input.text'), text }),
+  z.object({ ...base, type: z.literal('session.start'), audio: z.boolean().default(false), takeover: z.boolean().optional(), profileId: id.optional(), cloud: z.boolean().optional(), resume: openCodeSessionRefSchema.optional(), queuedPlayback: z.boolean().optional() }),
+  z.object({ ...base, type: z.literal('session.end'), conversationId: z.uuid().optional() }),
+  z.object({ ...base, type: z.literal('input.text'), text, conversationId: z.uuid().optional() }),
   z.object({ ...base, type: z.literal('input.mute'), muted: z.boolean() }),
   z.object({ ...base, type: z.literal('input.interrupt') }),
   z.object({ ...base, type: z.literal('task.delegate'), ...toolSchemas.delegate.shape, requestId: id, profileId: id.optional() }),
   z.object({ ...base, type: z.literal('task.amend'), taskId: id, instruction: text }),
   z.object({ ...base, type: z.literal('task.cancel'), taskId: id }),
-  z.object({ ...base, type: z.literal('conversation.approval.answer'), approvalId: id, reply: replySchema }),
+  z.object({ ...base, type: z.literal('conversation.approval.answer'), approvalId: id, reply: replySchema, conversationId: z.uuid().optional() }),
   z.object({ ...base, type: z.literal('approval.answer'), taskId: id, approvalId: id, reply: replySchema }),
   z.object({ ...base, type: z.literal('action.open'), taskId: id, url: z.url().max(2048), deviceId: id.optional() }),
   z.object({ ...base, type: z.literal('action.result'), actionId: id, outcome: z.enum(['opened', 'blocked', 'dismissed']) }),
-  z.object({ ...base, type: z.literal('audio.playback'), playing: z.boolean() })
+  z.object({ ...base, type: z.literal('audio.playback'), playing: z.boolean() }),
+  z.object({ ...base, type: z.literal('speech.play'), responseId: z.uuid(), playbackId: z.uuid() }),
+  z.object({ ...base, type: z.literal('speech.release'), playbackId: z.uuid(), retry: z.boolean().optional() })
 ]);
 export type Command = z.infer<typeof commandSchema>;
 export type CommandInput = Command extends infer C ? C extends Command ? Omit<C, 'v'> : never : never;
 export interface EventPayloads {
   'hello.accepted': { deviceId: string; activeElsewhere: boolean; busyProfiles?: string[]; highWater: number; instanceId: string };
   'replay.ready': { activeElsewhere: boolean; busyProfiles?: string[] };
-  'session.started': { deviceId: string; provider: ProviderInfo; audio: boolean; nativeSessionId?: string; nativeSession?: OpenCodeSession; profileId?: string; handoff?: boolean };
+  'session.started': { deviceId: string; provider: ProviderInfo; audio: boolean; nativeSessionId?: string; nativeSession?: OpenCodeSession; profileId?: string; handoff?: boolean; queuedPlayback?: boolean };
   'session.ended': { deviceId: string; reason: string; profileId?: string };
-  'speech.started': { speaker: 'user' };
-  'speech.stopped': { speaker: 'user' };
+  'speech.started': { speaker: 'user'; utteranceId?: string };
+  'speech.stopped': { speaker: 'user'; utteranceId?: string };
+  'speech.input.resolved': { utteranceId: string; accepted: boolean };
+  'speech.queued': { responseId: string; conversationId: string; profileId: string; rate: number };
+  'speech.removed': { responseId: string };
+  'speech.output.ended': { playbackId: string };
   'transcript.partial': { speaker: 'user' | 'assistant'; text: string };
   'transcript.final': { speaker: 'user' | 'assistant'; text: string };
   'assistant.speaking': { speaking: boolean };
@@ -168,7 +174,7 @@ export type Envelope<T extends EventType = EventType> = {
   [K in T]: { v: 1; seq: number; id: string; type: K; conversationId?: string; taskId?: string; ts: number; payload: EventPayloads[K] }
 }[T];
 
-export const stream = { input: 1, output: 2 } as const;
+export const stream = { input: 1, output: 2, routedInput: 3, queuedOutput: 4 } as const;
 export function encodeAudio(tag: number, pcm: Int16Array) {
   const frame = new ArrayBuffer(1 + pcm.length * 2);
   const view = new DataView(frame);
@@ -180,9 +186,27 @@ export function decodeAudio(buffer: ArrayBufferView | ArrayBuffer, tag: number, 
   const view = ArrayBuffer.isView(buffer)
     ? new DataView(buffer.buffer, buffer.byteOffset, buffer.byteLength)
     : new DataView(buffer);
-  const length = (view.byteLength - 1) / 2;
-  if (!Number.isInteger(length) || length < 1 || length > maxSamples || view.getUint8(0) !== tag) return;
-  return Int16Array.from({ length }, (_, index) => view.getInt16(1 + index * 2, true));
+  if (view.byteLength && view.getUint8(0) === tag) return readPcm(view, 1, maxSamples);
+}
+function readPcm(view: DataView, offset: number, maxSamples: number) {
+  const length = (view.byteLength - offset) / 2;
+  if (!Number.isInteger(length) || length < 1 || length > maxSamples) return;
+  return Int16Array.from({ length }, (_, index) => view.getInt16(offset + index * 2, true));
+}
+const routedHeader = 37;
+export function encodeRoutedAudio(tag: number, id: string, pcm: Int16Array) {
+  const packet = new Uint8Array(routedHeader + pcm.byteLength);
+  packet[0] = tag;
+  packet.set(new TextEncoder().encode(id), 1);
+  const view = new DataView(packet.buffer);
+  pcm.forEach((sample, index) => view.setInt16(routedHeader + index * 2, sample, true));
+  return packet;
+}
+export function decodeRoutedAudio(buffer: ArrayBufferView | ArrayBuffer, tag: number) {
+  const bytes = ArrayBuffer.isView(buffer) ? new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength) : new Uint8Array(buffer);
+  if (bytes[0] !== tag) return;
+  const pcm = readPcm(new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), routedHeader, 8192);
+  if (pcm) return { id: new TextDecoder().decode(bytes.subarray(1, routedHeader)), pcm };
 }
 export function httpsLink(value: string) {
   try {

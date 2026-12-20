@@ -1,5 +1,5 @@
 import { createGateway } from '../../packages/gateway/src/main';
-import { loadConfig } from '../../packages/gateway/src/config';
+import { defaultProfile, loadConfig } from '../../packages/gateway/src/config';
 import { openCodeFixture } from '../opencode-fixture';
 import { Store } from '../../packages/gateway/src/store';
 
@@ -19,6 +19,14 @@ const inviteStore = new Store(':memory:');
 const inviteGateway = createGateway(config, inviteStore, {
   hostname: '127.0.0.1', port: 0, webRoot: 'packages/web/dist'
 });
+const queueStore = new Store(':memory:');
+const queueConfig = structuredClone(config);
+queueConfig.agents.native = { type: 'opencode', url: openCode.server.url.href, username: 'opencode' };
+const april = defaultProfile(queueConfig);
+queueConfig.projects[april.delegation.defaultProject] = { adapter: 'native' };
+queueStore.saveProfile('default', { ...april, name: 'April', voice: { provider: 'lab-fixture', voice: 'april' } });
+queueStore.saveProfile('rhiza', { ...april, name: 'Rhiza', voice: { provider: 'lab-fixture', voice: 'rhiza' } });
+const queueGateway = createGateway(queueConfig, queueStore, { hostname: '127.0.0.1', port: 0, webRoot: 'packages/web/dist' });
 const pairing = Bun.serve({
   hostname: '127.0.0.1', port: 4185,
   fetch(request) {
@@ -27,16 +35,21 @@ const pairing = Bun.serve({
     if (request.method === 'POST' && path === '/test-invite') {
       return Response.json({ ...inviteStore.issueCode(), url: inviteGateway.server.url.href });
     }
+    if (request.method === 'POST' && path === '/test-queue') {
+      return Response.json({ ...queueStore.issueCode(), url: queueGateway.server.url.href });
+    }
     if (request.method === 'GET' && path === '/test-opencode-url') return Response.json({ url: openCode.server.url.href });
     if (request.method === 'GET' && path === '/v1/models') return Response.json({
       data: ['audio/stt', 'audio/stt-alternate', 'audio/tts'].map((id) => ({ id }))
     });
+    if (request.method === 'POST' && path === '/v1/audio/speech') return new Response(new Uint8Array(16_800));
     return new Response('Not found', { status: 404 });
   }
 });
 async function stop() {
   await pairing.stop(true);
   await inviteGateway.close();
+  await queueGateway.close();
   await gateway.close();
   await openCode.server.stop(true);
 }

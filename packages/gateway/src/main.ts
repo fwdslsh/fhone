@@ -1,7 +1,7 @@
 import { resolve, sep } from 'node:path';
 import { z } from 'zod';
 import {
-  commandSchema, decodeAudio, encodeAudio, httpsLink, openCodeInstanceSchema, pairingLink, profileSchema, speechProviderSchema, stream,
+  commandSchema, decodeAudio, decodeRoutedAudio, encodeAudio, encodeRoutedAudio, httpsLink, openCodeInstanceSchema, pairingLink, profileSchema, speechProviderSchema, stream,
   type AgentModel, type Command, type Envelope, type EventPayloads, type EventType, type OpenCodeInstance, type ProviderInfo, type SpeechProviderInput
 } from '@assistant/protocol';
 import type { ServerWebSocket } from 'bun';
@@ -129,7 +129,7 @@ export function createGateway(initialConfig: Config, store: Store, options: {
     return applied;
   }
 
-  function send(ws: ServerWebSocket<Peer>, event: Envelope) {
+  function send<K extends EventType>(ws: ServerWebSocket<Peer>, event: Envelope<K>) {
     if (ws.data.closed) return 0;
     return ws.send(JSON.stringify(event));
   }
@@ -146,17 +146,19 @@ export function createGateway(initialConfig: Config, store: Store, options: {
       publish(event as Envelope, scope?.audience);
       return event;
     },
-    (device, pcm) => {
+    (device, pcm, playbackId) => {
       const peer = peers.get(device);
-      if (peer && !peer.data.replaying && !peer.data.closed) peer.send(encodeAudio(stream.output, pcm));
+      if (peer && !peer.data.replaying && !peer.data.closed) {
+        peer.send(playbackId ? encodeRoutedAudio(stream.queuedOutput, playbackId, pcm) : encodeAudio(stream.output, pcm));
+      }
     },
     (device, code, message, profileId) => {
       const peer = peers.get(device);
       if (peer) send(peer, freshEvent('error', { code, message, profileId }));
     }, openLink,
-    (device, type, payload) => {
+    (device, type, payload, conversationId) => {
       const peer = peers.get(device);
-      if (peer && !peer.data.replaying) send(peer, freshEvent(type, payload));
+      if (peer && !peer.data.replaying) send(peer, { ...freshEvent(type, payload), conversationId });
     }
   );
   function presence(device: string) {
@@ -182,16 +184,18 @@ export function createGateway(initialConfig: Config, store: Store, options: {
     switch (command.type) {
       case 'session.start':
         try {
-          await sessions.start(device, command.profileId ?? 'default', command.audio, command.takeover, command.cloud, command.resume);
+          await sessions.start(device, command.profileId ?? 'default', command.audio, command.takeover, command.cloud, command.resume, command.queuedPlayback);
         } catch (error) {
           send(ws, freshEvent('error', { code: 'session.start_failed', message: error instanceof Error ? error.message : 'Could not start the conversation.' }));
         }
         break;
-      case 'session.end': await sessions.end(device, 'ended'); break;
-      case 'input.text': sessions.text(device, command.text); break;
+      case 'session.end': await sessions.end(device, 'ended', command.conversationId); break;
+      case 'input.text': sessions.text(device, command.text, command.conversationId); break;
       case 'input.mute': sessions.mute(device, command.muted); break;
       case 'input.interrupt': sessions.interrupt(device); break;
       case 'audio.playback': sessions.playback(device, command.playing); break;
+      case 'speech.play': sessions.playSpeech(device, command.responseId, command.playbackId); break;
+      case 'speech.release': sessions.releaseSpeech(device, command.playbackId, command.retry === true); break;
       case 'task.delegate': {
         const profile = command.profileId ? store.profile(command.profileId) : active?.profile ?? store.profile('default');
         if (!profile) throw new Error('Unknown profile');
@@ -202,7 +206,7 @@ export function createGateway(initialConfig: Config, store: Store, options: {
       }
       case 'task.amend': tasks.amend(command.taskId, command.instruction); break;
       case 'task.cancel': tasks.cancel(command.taskId); break;
-      case 'conversation.approval.answer': await sessions.answer(device, command.approvalId, command.reply); break;
+      case 'conversation.approval.answer': await sessions.answer(device, command.approvalId, command.reply, command.conversationId); break;
       case 'approval.answer': await tasks.answer(command.taskId, command.approvalId, command.reply); break;
       case 'action.open': openLink(command.deviceId ?? device, command.taskId, command.url, true); break;
       case 'action.result': {
@@ -409,8 +413,12 @@ export function createGateway(initialConfig: Config, store: Store, options: {
         }
         if (typeof message !== 'string') {
           if (ws.data.device && !ws.data.replaying && peers.get(ws.data.device) === ws) {
-            const audio = decodeAudio(message, stream.input);
-            if (audio) sessions.receive(ws.data.device, audio);
+            const routed = decodeRoutedAudio(message, stream.routedInput);
+            if (routed) sessions.receive(ws.data.device, routed.pcm, routed.id);
+            else {
+              const audio = decodeAudio(message, stream.input);
+              if (audio) sessions.receive(ws.data.device, audio);
+            }
           } else if (!ws.data.device) ws.close(4001, 'Send hello first');
           return;
         }

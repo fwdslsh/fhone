@@ -32,10 +32,15 @@ export const conversationReplyFormat = [
 const replySuffix = `\n\n${conversationReplyFormat}`;
 type ConversationEvent = Extract<OpenCodeEvent, { type: typeof statusEvents[number] | typeof streamEvents[number] }>;
 
-// Read the reply boundary declared by the native session instructions.
-function conversationalReply(text: string) {
+// Keep live output line-framed. A completed turn can recover an inline opener
+// without exposing any planning text that came before it.
+function conversationalReply(text: string, completed = false) {
   const endTag = '</reply>';
-  return [...text.matchAll(/(?:^|\n)[ \t]*<reply>([\s\S]*?)(<\/reply>|$)/gi)]
+  const framed = [...text.matchAll(/(?:^|\n)[ \t]*<reply>([\s\S]*?)(<\/reply>|$)/gi)];
+  const blocks = completed && !framed.length
+    ? [...text.matchAll(/(?<!`)<reply>(?!`)([\s\S]*?)(<\/reply>|(?=<reply>)|$)/gi)]
+    : framed;
+  return blocks
     .map(([, body, closed]) => {
       const tail = body.lastIndexOf('<');
       if (!closed && tail >= 0 && endTag.startsWith(body.slice(tail).toLowerCase())) body = body.slice(0, tail);
@@ -107,7 +112,7 @@ export class OpenCodeAgent implements AgentAdapter {
         if (text.trim()) lines.push({ id: message.id, speaker: 'user', text });
       } else if (message.type === 'assistant') {
         const raw = message.content.flatMap((part) => part.type === 'text' ? [part.text] : []).join('\n\n');
-        const framed = conversationalReply(raw).trim();
+        const framed = conversationalReply(raw, framedTurn).trim();
         const text = framedTurn ? framed : framed || raw.trim();
         if (text) lines.push({ id: message.id, speaker: 'assistant', text: text.slice(0, 12_000) });
       }
@@ -182,12 +187,13 @@ export class OpenCodeAgent implements AgentAdapter {
             delivered = event.data.inboxID === turn.promptId;
           } else if (event.type === 'session.tool.called') {
             if (!delivered) return;
-            const acknowledgment = conversationalReply([...parts.values()].join('\n\n'));
+            const output = [...parts.values()].join('\n\n');
+            const acknowledgment = conversationalReply(output);
             if (replyBeforeLastTool === undefined) {
               if (acknowledgment) updates.text(acknowledgment, true);
               else updates.workStarted();
             }
-            replyBeforeLastTool = acknowledgment.trim();
+            replyBeforeLastTool = conversationalReply(output, true).trim();
           } else if (event.type === 'session.text.delta' || event.type === 'session.text.ended') {
             if (!delivered) return;
             const key = `${event.data.assistantMessageID}/${event.data.ordinal}`;
@@ -252,7 +258,7 @@ export class OpenCodeAgent implements AgentAdapter {
               current = undefined;
               if (snapshot.status === 'failed') throw new Error(snapshot.progress ?? 'OpenCode could not complete the turn.');
               if (snapshot.status === 'cancelled') return;
-              const reply = conversationalReply(snapshot.output ?? '').trim();
+              const reply = conversationalReply(snapshot.output ?? '', true).trim();
               if (replyBeforeLastTool !== undefined && reply === replyBeforeLastTool) {
                 throw new AgentRejected('OpenCode did not return a summary of the work.');
               }

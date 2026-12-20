@@ -1,8 +1,9 @@
 import type { SessionInfo } from '@opencode/client';
+import { setTimeout as delay } from 'node:timers/promises';
 import { isTerminal, toolCallSchema, type Approval, type ApprovalReply, type Envelope, type EventPayloads, type EventType, type OpenCodeSession, type OpenCodeSessionHistory, type OpenCodeSessionPage, type OpenCodeSessionRef, type Profile, type ProviderInfo } from '@assistant/protocol';
 import { OpenCodeAgent } from './agents/opencode';
 import { projectRoute, type Config } from './config';
-import type { AgentAdapter, AgentConversation, VoiceEvent, VoiceProvider, VoiceSession } from './contracts';
+import type { AgentAdapter, AgentConversation, SpeechResponse, VoiceEvent, VoiceProvider, VoiceSession } from './contracts';
 import type { Store } from './store';
 import { Tasks } from './tasks';
 
@@ -10,6 +11,8 @@ interface Active {
   id: string; device: string; profileId: string; profile: Profile; provider: ProviderInfo; voice?: VoiceSession;
   conversation?: AgentConversation; nativeSession?: OpenCodeSession; approvals: Approval[]; working: boolean;
   audio: boolean; muted: boolean; speaking: boolean; listening: boolean; playback: boolean; playbackThrough: number;
+  queuedPlayback: boolean; lastActivityAt: number;
+  utteranceId?: string;
   transferring?: boolean;
   timer?: ReturnType<typeof setTimeout>; turns: string[]; notices: string[]; announcedApprovals: Set<string>;
   link?: { taskId: string; url: string; id: string };
@@ -20,22 +23,33 @@ type Emit = <K extends EventType>(type: K, payload: EventPayloads[K], scope?: {
 
 export class Sessions {
   private byDevice = new Map<string, Active>();
+  private conversations = new Map<string, Active>();
+  private capturing = new Map<string, Active>();
+  private responses = new Map<string, { active: Active; response: SpeechResponse }>();
+  private outputs = new Map<string, { responseId: string; playbackId: string; controller: AbortController }>();
 
   constructor(
     private store: Store, private config: Config, readonly providers: Map<string, VoiceProvider>,
-    private tasks: Tasks, private agents: ReadonlyMap<string, AgentAdapter>, private emit: Emit, private audio: (device: string, pcm: Int16Array) => void,
+    private tasks: Tasks, private agents: ReadonlyMap<string, AgentAdapter>, private emit: Emit,
+    private audio: (device: string, pcm: Int16Array, playbackId?: string) => void,
     private status: (device: string, code: string, message: string, profileId: string) => void,
     private openLink: (device: string, taskId: string, url: string, gesture: boolean) => void,
-    private meter: (device: string, type: 'transcript.partial', payload: EventPayloads['transcript.partial']) => void
+    private meter: <K extends 'transcript.partial' | 'speech.queued' | 'speech.removed' | 'speech.output.ended' | 'speech.input.resolved'>(
+      device: string, type: K, payload: EventPayloads[K], conversationId?: string) => void
   ) {}
 
   forDevice(device: string) { return this.byDevice.get(device); }
 
   busyProfiles(device: string) {
-    return [...this.byDevice.values()].filter((active) => active.device !== device).map((active) => active.profileId);
+    return [...this.conversations.values()].filter((active) => active.device !== device).map((active) => active.profileId);
   }
 
-  private isActive(active: Active) { return this.forDevice(active.device) === active; }
+  private isActive(active: Active) { return this.conversations.get(active.id) === active; }
+
+  private owned(device: string, id?: string) {
+    const active = id ? this.conversations.get(id) : this.forDevice(device);
+    return active?.device === device ? active : undefined;
+  }
 
   async close(reason: string) {
     await Promise.all([...this.byDevice.keys()].map((device) => this.end(device, reason)));
@@ -66,9 +80,11 @@ export class Sessions {
     return { session, lines: await native.sessionHistory(id, Boolean(session.profileId)) };
   }
 
-  async start(device: string, profileId: string, audio: boolean, takeover = false, cloud = false, requestedSession?: OpenCodeSessionRef) {
+  async start(device: string, profileId: string, audio: boolean, takeover = false, cloud = false, requestedSession?: OpenCodeSessionRef,
+    queueRequested = false) {
     const resume = takeover ? undefined : requestedSession;
-    const existing = this.forDevice(device);
+    const existing = resume ? [...this.conversations.values()].find((active) => active.device === device &&
+      active.nativeSession?.instanceId === resume.instanceId && active.nativeSession.id === resume.id) : this.forDevice(device);
     const sameNative = resume && existing?.nativeSession?.instanceId === resume.instanceId && existing.nativeSession.id === resume.id;
     let nativeSession = sameNative ? existing?.nativeSession : undefined;
     if (resume && !nativeSession) {
@@ -77,7 +93,8 @@ export class Sessions {
       nativeSession = this.describeSession(resume.instanceId, await native.getSession(resume.id));
     }
     if (nativeSession?.profileId) profileId = nativeSession.profileId;
-    const owner = [...this.byDevice.values()].find((active) => active.device !== device && active.profileId === profileId);
+    const open = [...this.conversations.values()];
+    const owner = open.find((active) => active.device !== device && active.profileId === profileId);
     if (takeover && !owner) throw new Error('This assistant’s conversation on the other device has already ended.');
     if (owner && !takeover) {
       this.status(device, 'session.busy', 'This assistant is in a conversation on another device.', profileId);
@@ -85,10 +102,10 @@ export class Sessions {
     }
     if (owner && this.config.voice.providers[owner.provider.id].type === 'modular') {
       if (!owner.nativeSession || !owner.voice) throw new Error('The other device is still opening its conversation. Try again when it is ready.');
-      await this.transfer(owner, device, audio);
+      await this.transfer(owner, device, audio, queueRequested);
       return;
     }
-    if (resume && [...this.byDevice.values()].some((active) => active.device !== device &&
+    if (resume && open.some((active) => active.device !== device &&
       active.nativeSession?.instanceId === resume.instanceId && active.nativeSession.id === resume.id)) {
       throw new Error('This OpenCode session is still opening on another device.');
     }
@@ -98,18 +115,29 @@ export class Sessions {
     if (!adapter) throw new Error('The profile references an unavailable provider');
     const capabilities = adapter.capabilities();
     if (capabilities.location === 'cloud' && !cloud) throw new Error('Select cloud explicitly before starting this profile');
-    const previous = this.forDevice(device);
+    const direct = this.config.voice.providers[adapter.id].type === 'modular';
+    const queuedPlayback = direct && queueRequested;
+    const previous = queuedPlayback ? open.find((active) => active.device === device && active.profileId === profileId) : this.forDevice(device);
     const sameProfile = previous?.profileId === profileId && (!resume || (sameNative && previous === existing));
-    if (sameProfile && previous.audio === audio) return;
+    if (sameProfile && previous.queuedPlayback === queuedPlayback && previous.audio === audio) {
+      if (queuedPlayback && previous.voice) {
+        this.byDevice.set(device, previous);
+        this.refresh(previous);
+        this.started(previous);
+      }
+      return;
+    }
     if (sameProfile && audio && previous.voice?.setAudio) {
-      await previous.voice.setAudio(true);
-      if (this.forDevice(device) !== previous) return;
-      previous.audio = true;
+      await previous.voice.setAudio(audio);
+      if (!this.isActive(previous)) return;
+      this.byDevice.set(device, previous);
+      previous.audio = audio;
+      previous.queuedPlayback = queuedPlayback;
+      previous.voice.setQueuedPlayback?.(queuedPlayback);
       this.refresh(previous);
       this.started(previous);
       return;
     }
-    const direct = this.config.voice.providers[adapter.id].type === 'modular';
     const route = direct ? projectRoute(profile.delegation.defaultProject, this.config, profile.delegation) : undefined;
     const instanceId = nativeSession?.instanceId ?? route?.adapter;
     const native = instanceId ? this.agents.get(instanceId) : undefined;
@@ -120,9 +148,12 @@ export class Sessions {
     const id = crypto.randomUUID();
     const active: Active = {
       id, device, profileId, profile, nativeSession, approvals: [], working: false, provider: { ...capabilities, id: adapter.id, available: true }, audio,
-      muted: false, speaking: false, listening: false, playback: false, playbackThrough: 0, turns: [], notices: [], announcedApprovals: new Set()
+      queuedPlayback, muted: queuedPlayback && this.forDevice(device)?.muted === true,
+      speaking: false, listening: false, playback: false, playbackThrough: 0, lastActivityAt: performance.now(),
+      turns: [], notices: [], announcedApprovals: new Set()
     };
     this.store.startConversation(id, device, profileId);
+    this.conversations.set(id, active);
     this.byDevice.set(device, active);
     this.refresh(active);
     const currentProfile = () => {
@@ -130,10 +161,10 @@ export class Sessions {
       return saved?.voice.provider === profile.voice.provider ? saved : profile;
     };
     try {
-      if (owner) void this.end(owner.device, 'takeover');
-      if (previous) {
-        const finished = this.finish(previous, 'replaced');
-        if (resume && previous.nativeSession?.instanceId === resume.instanceId && previous.nativeSession.id === resume.id) await finished;
+      if (owner) void this.finish(owner, 'takeover');
+      for (const replaced of open.filter((item) => item.device === device && (!queuedPlayback || !item.queuedPlayback || item === previous))) {
+        const finished = this.finish(replaced, 'replaced');
+        if (resume && replaced.nativeSession?.instanceId === resume.instanceId && replaced.nativeSession.id === resume.id) await finished;
         else void finished;
       }
       if (!this.isActive(active)) return;
@@ -151,7 +182,7 @@ export class Sessions {
           profileId
         };
       }
-      const voice = await adapter.open({ profile, currentProfile, audio, conversation: active.conversation });
+      const voice = await adapter.open({ profile, currentProfile, audio, conversation: active.conversation, queuedPlayback });
       if (!this.isActive(active)) { await voice.close(); return; }
       active.voice = voice;
       this.started(active);
@@ -161,11 +192,11 @@ export class Sessions {
     } catch {
       if (!this.isActive(active)) return;
       this.emit('provider.status', { deviceId: device, provider: adapter.id, available: false, message: direct ? 'Could not open the selected OpenCode conversation or audio provider.' : 'The voice provider could not open.' }, { audience: device, conversationId: id });
-      await this.end(device, 'provider unavailable');
+      await this.finish(active, 'provider unavailable');
     }
   }
 
-  private async transfer(active: Active, device: string, audio: boolean) {
+  private async transfer(active: Active, device: string, audio: boolean, queuedPlayback: boolean) {
     if (active.transferring) throw new Error('The conversation is already moving to another device.');
     const previousDevice = active.device;
     if (active.audio !== audio) {
@@ -176,13 +207,20 @@ export class Sessions {
     if (!this.isActive(active) || active.device !== previousDevice) throw new Error('The active conversation changed. Try again.');
 
     this.store.transferConversation(active.id, device);
-    void this.end(device, 'replaced');
-    this.byDevice.delete(previousDevice);
-    this.byDevice.set(device, active);
-    active.voice?.resetInput?.();
+    for (const replaced of this.conversations.values()) {
+      if (replaced.device === device && (!queuedPlayback || !replaced.queuedPlayback || replaced.profileId === active.profileId)) {
+        void this.finish(replaced, 'replaced');
+      }
+    }
+    this.detach(active);
+    active.voice?.resetInput?.(true);
+    active.voice?.setQueuedPlayback?.(queuedPlayback);
     active.device = device;
     active.audio = audio;
+    active.queuedPlayback = queuedPlayback;
+    this.byDevice.set(device, active);
     active.muted = active.listening = active.playback = false;
+    active.utteranceId = undefined;
     active.playbackThrough = 0;
     this.refresh(active);
 
@@ -197,12 +235,12 @@ export class Sessions {
   private started(active: Active, handoff?: boolean) {
     this.emit('session.started', {
       deviceId: active.device, provider: active.provider, audio: active.audio, nativeSessionId: active.conversation?.id,
-      nativeSession: active.nativeSession, profileId: active.profileId, handoff
+      nativeSession: active.nativeSession, profileId: active.profileId, handoff, queuedPlayback: active.queuedPlayback
     }, { conversationId: active.id });
   }
 
-  async answer(device: string, approvalId: string, reply: ApprovalReply) {
-    const active = this.forDevice(device);
+  async answer(device: string, approvalId: string, reply: ApprovalReply, conversationId?: string) {
+    const active = this.owned(device, conversationId);
     const approval = active?.approvals.find((item) => item.id === approvalId);
     if (!active?.conversation || !approval) throw new Error('The OpenCode request is no longer pending');
     await active.conversation.answer(approval, reply);
@@ -215,13 +253,17 @@ export class Sessions {
     this.emit('conversation.approvals', { approvals }, { audience: active.device, conversationId: active.id });
   }
 
-  async end(device: string, reason: string) {
-    const active = this.forDevice(device);
-    if (!active) return;
-    this.byDevice.delete(device);
-    await this.finish(active, reason);
+  async end(device: string, reason: string, conversationId?: string) {
+    if (conversationId) {
+      const active = this.owned(device, conversationId);
+      if (active) await this.finish(active, reason);
+      return;
+    }
+    await Promise.all([...this.conversations.values()].filter((active) => active.device === device).map((active) => this.finish(active, reason)));
   }
   private async finish(active: Active, reason: string) {
+    if (!this.conversations.delete(active.id)) return;
+    this.detach(active);
     clearTimeout(active.timer);
     this.store.endConversation(active.id);
     this.emit('session.ended', { deviceId: active.device, profileId: active.profileId, reason }, { conversationId: active.id });
@@ -231,19 +273,49 @@ export class Sessions {
       catch { console.warn(`Unable to close OpenCode conversation ${active.conversation.id}`); }
     }
   }
+
+  private detach(active: Active) {
+    if (this.capturing.get(active.device) === active) this.capturing.delete(active.device);
+    if (this.forDevice(active.device) === active) {
+      const fallback = [...this.conversations.values()].find((other) => other !== active && other.device === active.device);
+      if (fallback) this.byDevice.set(active.device, fallback);
+      else this.byDevice.delete(active.device);
+    }
+    for (const [id, entry] of this.responses) if (entry.active === active) this.removeSpeech(id);
+  }
   private refresh(active: Active) {
+    active.lastActivityAt = performance.now();
+    this.scheduleIdleCheck(active, this.config.session.silenceTimeoutSeconds * 1000);
+  }
+  private scheduleIdleCheck(active: Active, delayMs: number) {
     clearTimeout(active.timer);
     active.timer = setTimeout(() => {
       if (!this.isActive(active)) return;
-      if (active.working || active.playback || active.listening) this.refresh(active);
-      else void this.end(active.device, 'silence timeout');
-    }, this.config.session.silenceTimeoutSeconds * 1000);
+      // All queued conversations on this device share the microphone and speaker.
+      const group = active.queuedPlayback ? [...this.conversations.values()].filter((other) =>
+        other.device === active.device && other.queuedPlayback) : [active];
+      const lastActivity = Math.max(...group.map((other) => other.lastActivityAt));
+      const remaining = this.config.session.silenceTimeoutSeconds * 1000 - (performance.now() - lastActivity);
+      if (remaining > 0) {
+        this.scheduleIdleCheck(active, remaining);
+      } else if (group.some((other) => other.working || other.playback || other.listening) ||
+        [...this.responses.values()].some((entry) => group.includes(entry.active))) {
+        this.refresh(active);
+      } else {
+        for (const other of group) void this.finish(other, 'silence timeout');
+      }
+    }, Math.ceil(delayMs));
     active.timer.unref();
   }
-  receive(device: string, pcm: Int16Array) {
-    const active = this.forDevice(device);
+  receive(device: string, pcm: Int16Array, conversationId?: string) {
+    const previous = this.capturing.get(device);
+    const active = previous?.listening ? previous : this.owned(device, conversationId);
     if (active?.audio && !active.muted) {
-      active.voice?.sendAudio(pcm, active.playback || active.speaking || Date.now() < active.playbackThrough);
+      if (active.queuedPlayback && previous !== active) {
+        previous?.voice?.resetInput?.();
+        this.capturing.set(device, active);
+      }
+      active.voice?.sendAudio(pcm, active.playback || active.speaking || this.outputs.has(device) || Date.now() < active.playbackThrough);
     }
   }
   playback(device: string, playing: boolean) {
@@ -253,16 +325,71 @@ export class Sessions {
     if (playing) this.refresh(active);
     else this.maybeAnnounce(active);
   }
+
+  playSpeech(device: string, responseId: string, playbackId: string) {
+    const entry = this.responses.get(responseId);
+    if (entry?.active.device !== device || this.outputs.has(device)) {
+      this.meter(device, 'speech.output.ended', { playbackId });
+      return;
+    }
+    const output = { responseId, playbackId, controller: new AbortController() };
+    this.outputs.set(device, output);
+    this.refresh(entry.active);
+    let sentThrough = performance.now();
+    const signal = output.controller.signal;
+    void entry.response.play(signal, async (pcm) => {
+      const ahead = sentThrough - performance.now() - 1200;
+      if (ahead > 0) await delay(ahead, undefined, { signal });
+      signal.throwIfAborted();
+      this.audio(device, pcm, playbackId);
+      sentThrough = Math.max(sentThrough, performance.now()) + 1000 * pcm.length / entry.active.provider.outputRate;
+    }).catch((error: unknown) => {
+      if (this.outputs.get(device) === output) this.status(device, 'speech.failed',
+        error instanceof Error ? error.message : 'The reply could not be played.', entry.active.profileId);
+    }).finally(() => {
+      if (this.outputs.get(device) === output) this.meter(device, 'speech.output.ended', { playbackId });
+    });
+  }
+
+  releaseSpeech(device: string, playbackId: string, retry: boolean) {
+    const output = this.outputs.get(device);
+    if (output?.playbackId !== playbackId) return;
+    this.outputs.delete(device);
+    output.controller.abort();
+    if (!retry) {
+      const active = this.responses.get(output.responseId)?.active;
+      if (active) this.refresh(active);
+      this.removeSpeech(output.responseId);
+    }
+  }
+
+  private removeSpeech(responseId: string) {
+    const entry = this.responses.get(responseId);
+    if (!entry) return;
+    this.responses.delete(responseId);
+    const { device } = entry.active;
+    const output = this.outputs.get(device);
+    if (output?.responseId === responseId) this.releaseSpeech(device, output.playbackId, true);
+    this.meter(device, 'speech.removed', { responseId });
+  }
   interrupt(device: string) {
     this.forDevice(device)?.voice?.interrupt();
   }
 
   mute(device: string, muted: boolean) {
-    const active = this.forDevice(device);
-    if (active) active.muted = muted;
+    for (const active of this.conversations.values()) {
+      if (active.device !== device) continue;
+      active.muted = muted;
+      if (muted && active.utteranceId) {
+        active.voice?.resetInput?.();
+        active.listening = false;
+        this.meter(device, 'speech.input.resolved', { utteranceId: active.utteranceId, accepted: false }, active.id);
+        active.utteranceId = undefined;
+      }
+    }
   }
-  text(device: string, text: string) {
-    const active = this.forDevice(device);
+  text(device: string, text: string, conversationId?: string) {
+    const active = this.owned(device, conversationId);
     if (!active?.voice) throw new Error('Start a conversation first');
     this.refresh(active);
     this.context(active);
@@ -324,17 +451,34 @@ export class Sessions {
         if (!this.isActive(active)) return;
         this.handleEvent(active, event);
       }
-      if (this.isActive(active)) await this.end(active.device, 'provider disconnected');
+      if (this.isActive(active)) await this.finish(active, 'provider disconnected');
     } catch {
-      if (this.isActive(active)) await this.end(active.device, 'provider disconnected');
+      if (this.isActive(active)) await this.finish(active, 'provider disconnected');
     }
   }
 
   private handleEvent(active: Active, event: VoiceEvent) {
     const scope = { audience: active.device, conversationId: active.id };
     switch (event.type) {
+      case 'speech.response': {
+        if (!active.queuedPlayback || !active.audio) break;
+        const waiting = [...this.responses.values()].filter((entry) => entry.active.device === active.device);
+        if (waiting.length >= 24) break;
+        const responseId = event.response.id;
+        this.responses.set(responseId, { active, response: event.response });
+        this.meter(active.device, 'speech.queued', { responseId, conversationId: active.id, profileId: active.profileId, rate: active.provider.outputRate });
+        break;
+      }
+      case 'speech.input.transcribed':
+        if (active.utteranceId === event.utteranceId) {
+          active.listening = false;
+          active.utteranceId = undefined;
+        }
+        this.meter(active.device, 'speech.input.resolved', { utteranceId: event.utteranceId, accepted: Boolean(event.text) }, active.id);
+        if (event.text) this.text(active.device, event.text, active.id);
+        break;
       case 'audio':
-        if (active.audio) {
+        if (active.audio && !active.queuedPlayback) {
           this.refresh(active);
           active.playbackThrough = Math.max(Date.now() + 40, active.playbackThrough) + event.pcm.length * 1000 / active.provider.outputRate;
           this.audio(active.device, event.pcm);
@@ -342,8 +486,9 @@ export class Sessions {
         break;
       case 'speech':
         active.listening = event.speaking;
+        active.utteranceId = event.speaking ? event.utteranceId : undefined;
         this.refresh(active);
-        this.emit(event.speaking ? 'speech.started' : 'speech.stopped', { speaker: 'user' }, scope);
+        this.emit(event.speaking ? 'speech.started' : 'speech.stopped', { speaker: 'user', utteranceId: event.utteranceId }, scope);
         break;
       case 'speaking':
         active.speaking = event.speaking;
@@ -382,7 +527,7 @@ export class Sessions {
           if (event.speaker === 'user' && !event.capturedDuringPlayback) this.maybeOfferLink(active, event.text);
           this.context(active);
           if (event.speaker === 'assistant' && !active.audio) this.maybeAnnounce(active);
-        } else this.meter(active.device, 'transcript.partial', { speaker: event.speaker, text: event.text });
+        } else this.meter(active.device, 'transcript.partial', { speaker: event.speaker, text: event.text }, active.id);
         break;
       case 'tool':
         void this.tool(active, event).then(event.respond, (error: unknown) =>
