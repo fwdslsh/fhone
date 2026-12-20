@@ -142,7 +142,8 @@
     send: (command) => client?.send(command) ?? false,
     play: (samples, rate) => player?.play(samples, rate),
     stop: () => player?.interrupt(),
-    changed: (target, waiting) => { replyTarget = target; waitingReplies = waiting; }
+    changed: (target, waiting) => { replyTarget = target; waitingReplies = waiting; },
+    started: (id) => { if (!opening) followConversation(id); }
   });
   let replyName = $derived(profiles.find(({ id }) => id === conversationProfiles[replyTarget ?? ''])?.profile.name);
   let pending: string[] = [];
@@ -541,6 +542,14 @@
     processing = entry?.working ?? false;
   }
 
+  function followConversation(id: string) {
+    if (currentConversation === id) return;
+    const entry = conversations.get(id);
+    if (!entry) return;
+    showConversation(id);
+    if (entry.session.profileId) rememberProfile(entry.session.profileId);
+  }
+
   function startQueuedConversation(event: Envelope<'session.started'>) {
     const id = event.conversationId;
     if (!id) return;
@@ -660,11 +669,7 @@
         if (!replaying && queuedPlayback) {
           const { utteranceId, accepted, targetConversationId } = event.payload;
           const target = targetConversationId && conversations.has(targetConversationId) ? targetConversationId : undefined;
-          if (target && target !== currentConversation) {
-            showConversation(target);
-            const id = conversations.get(target)?.session.profileId;
-            if (id) rememberProfile(id);
-          }
+          if (target) followConversation(target);
           playback.inputResolved(utteranceId, accepted, target);
           listening = playback.listening;
         }

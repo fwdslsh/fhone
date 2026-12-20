@@ -39,6 +39,12 @@ const pairing = Bun.serve({
     if (request.method === 'POST' && path === '/test-queue') {
       return Response.json({ ...queueStore.issueCode(), url: queueGateway.server.url.href });
     }
+    if (request.method === 'POST' && path === '/test-finish-queued-reply') {
+      const pending = openCode.prompts.findLast(({ text }) => text === 'Check the fixture');
+      if (!pending || !openCode.sessions.get(pending.sessionID)?.pending) return new Response(null, { status: 409 });
+      openCode.finishReply(pending.sessionID, 'April finished the background work.');
+      return new Response(null, { status: 204 });
+    }
     if (request.method === 'POST' && path === '/test-utterance') {
       nextUtterance = await request.text();
       return new Response(null, { status: 204 });

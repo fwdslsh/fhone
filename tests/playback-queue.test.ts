@@ -18,18 +18,20 @@ function fixture() {
   const tasks = new Map<() => void, number>();
   const commands: CommandInput[] = [];
   const heard: number[] = [];
+  const speakers: string[] = [];
   let stops = 0;
   const queue = new PlaybackQueue({
     send(command) { commands.push(command); return true; },
     play(pcm) { heard.push(pcm[0]); },
     stop() { stops++; },
-    changed() {}
+    changed() {},
+    started(id) { speakers.push(id); }
   }, {
     now: () => time,
     after(ms, callback) { tasks.set(callback, time + ms); return () => { tasks.delete(callback); }; }
   });
   return {
-    queue, commands, heard, stops: () => stops,
+    queue, commands, heard, speakers, stops: () => stops,
     add(id: string, conversationId: string) { queue.add({ responseId: id, conversationId, profileId: conversationId, rate: 24_000 }); },
     play(id: string) {
       const command = commands.findLast((entry) => entry.type === 'speech.play');
@@ -136,9 +138,11 @@ test('discards late audio after a retry or interruption and retains other respon
   f.queue.focus('April');
   f.add('b', 'Rhiza');
   const first = f.play('b');
+  expect(f.speakers).toEqual([]);
   expect(f.queue.inputFrame(onset)).toBe('April');
   expect(f.commands.at(-1)).toEqual({ type: 'speech.release', playbackId: first, retry: true });
   f.queue.audio(first, Int16Array.of(1));
+  expect(f.speakers).toEqual([]);
   f.advance(260);
   const retry = f.play('b');
   expect(retry).not.toBe(first);
@@ -147,6 +151,7 @@ test('discards late audio after a retry or interruption and retains other respon
   f.queue.speechStarted('Rhiza', 'barge-in');
   f.queue.audio(retry, Int16Array.of(3));
   expect(f.heard).toEqual([2]);
+  expect(f.speakers).toEqual(['Rhiza']);
   expect(f.stops()).toBe(1);
   f.queue.inputResolved('barge-in', false);
   f.advance(1_000);

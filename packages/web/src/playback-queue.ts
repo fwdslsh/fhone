@@ -31,6 +31,7 @@ export class PlaybackQueue {
     play(pcm: Int16Array, rate: number): void;
     stop(): void;
     changed(target: string | undefined, waiting: number): void;
+    started(conversationId: string): void;
   }, private time = clock) {}
   get active() { return this.output?.started === true; }
   get listening() { return Boolean(this.recording); }
@@ -120,6 +121,7 @@ export class PlaybackQueue {
     if (!output.started) {
       output.started = true;
       this.focus(output.entry.conversationId);
+      this.hooks.started(output.entry.conversationId);
     }
     output.drained = false;
     this.hooks.play(pcm, output.entry.rate);

@@ -431,8 +431,14 @@ test('keeps two voice conversations open and pauses between their speakers', asy
   await expect.poll(() => plays.length).toBe(2);
   expect(plays[1] - plays[0]).toBeGreaterThanOrEqual(1000);
   expect(ended).toHaveLength(0);
-  await assistant.selectOption('default');
+  await expect(assistant).toHaveValue('rhiza');
+  const completed = await request.post('http://localhost:4185/test-finish-queued-reply');
+  expect(completed.status()).toBe(204);
+  await expect(page.getByText('Replying to April')).toBeVisible();
+  await expect(assistant).toHaveValue('default');
+  await expect(page.getByText('April finished the background work.', { exact: true })).toBeVisible();
   await expect(page.getByText('I’m on it.', { exact: true })).toBeVisible();
+  expect(ended).toHaveLength(0);
   await page.getByRole('button', { name: 'End conversation', exact: true }).click();
   await expect(page.getByText('Replying to Rhiza')).toBeVisible();
   await expect(assistant).toHaveValue('rhiza');
