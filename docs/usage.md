@@ -16,7 +16,7 @@ In **Settings → OpenCode**, choose an instance and optionally set its working 
 
 In **Settings → Profile**, edit the **Persona prompt**, language, and **Voice ID**. **Settings → Audio** controls the speech provider and models, microphone, speakers, and listening settings. You can type model IDs even when a provider has no catalog. Voice and persona changes apply on the next turn.
 
-Say “April, check the build” and then “Rhiza, what’s next on the roadmap?” Each request goes to the assistant you address, even if another assistant is still working. “Switch to April” selects April without sending a message. Name one assistant per request. If a name is often misheard, set a **Spoken name** in **Settings → Profile**.
+Say “April, check the build” and then “Rhiza, what’s next on the roadmap?” Each request goes to the assistant you address, even if another assistant is still working. “Switch to April” selects April without sending a message. Name one assistant per request. If transcription spells an assistant’s name in different ways, enter the alternate spellings in **Settings → Profile → Spoken names**, separated by commas.
 
 Each assistant keeps its own OpenCode conversation. Switching back resumes the open conversation or the most recent one that device used for that profile. Replies share a queue with about one second between speakers. Speak during the pause to hold the queue. A follow-up without a name goes to the assistant shown beside the mic, and its reply gets up to three seconds to start before other ready replies play. **End conversation** closes the selected conversation.
 

@@ -1401,9 +1401,9 @@
               <label class="field-label">Name<input bind:value={edit.name} maxlength="80" required /></label>
               <label class="field-label">Language<input bind:value={edit.persona.language} maxlength="40" placeholder="en-US" /></label>
             </div>
-            <label class="field-label">Spoken name (optional)
-              <input bind:value={edit.spokenName} maxlength="80" placeholder={edit.name} />
-              <small>Use a different name if transcription often misspells this assistant’s name.</small>
+            <label class="field-label">Spoken names (optional)
+              <input bind:value={edit.spokenName} maxlength="240" placeholder={edit.name} />
+              <small>Separate alternate spellings with commas.</small>
             </label>
           </section>
           <section class="settings-section">

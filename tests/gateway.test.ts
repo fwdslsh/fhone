@@ -648,12 +648,18 @@ test('recognizes direct address, aliases, and switch requests without routing me
   const assistants = [
     { id: 'april', profile: { name: 'April' } },
     { id: 'support', profile: { name: 'April Support' } },
-    { id: 'rhiza', profile: { name: 'Rhiza', spokenName: 'Riza' } }
+    { id: 'rhiza', profile: { name: 'Rhiza', spokenName: 'Ryza, Riza' } }
   ];
   expect(assistantAddress('Hey Riza, read the latest update.', assistants))
     .toEqual({ kind: 'addressed', id: 'rhiza', text: 'read the latest update.' });
   expect(assistantAddress('And Riza, check the next task.', assistants))
     .toEqual({ kind: 'addressed', id: 'rhiza', text: 'check the next task.' });
+  expect(assistantAddress('Now Ryza, read the latest update.', assistants))
+    .toEqual({ kind: 'addressed', id: 'rhiza', text: 'read the latest update.' });
+  expect(assistantAddress('Riza, check this.', [{ id: 'rhiza', profile: { name: 'Rhiza', spokenName: 'Riza' } }]))
+    .toEqual({ kind: 'addressed', id: 'rhiza', text: 'check this.' });
+  expect(assistantAddress('Riza, check this.', [...assistants, { id: 'other', profile: { name: 'Riza' } }]))
+    .toEqual({ kind: 'ambiguous' });
   expect(assistantAddress('Okay, switch to Rhiza.', assistants))
     .toEqual({ kind: 'addressed', id: 'rhiza', text: '' });
   expect(assistantAddress('Now April, check this.', [...assistants, { id: 'now-april', profile: { name: 'Now April' } }]))
@@ -692,7 +698,7 @@ test('routes a spoken address to the named assistant, reuses its native session,
   config.voice.providers.lab = { type: 'modular', stt: { ...tts, url: stt.url.href }, tts,
     voices: ['april', 'rhiza'], endSilenceMs: 480, minSpeechMs: 160 };
   store.saveProfile('default', { ...profile, name: 'April', voice: { provider: 'lab', voice: 'april' } });
-  store.saveProfile('rhiza', { ...profile, name: 'Rhiza', spokenName: 'Ryza', voice: { provider: 'lab', voice: 'rhiza' } });
+  store.saveProfile('rhiza', { ...profile, name: 'Rhiza', spokenName: 'Ryza, Riza', voice: { provider: 'lab', voice: 'rhiza' } });
   gateway = createGateway(config, store, { hostname: '127.0.0.1', port: 0, webRoot });
   try {
     const desktop = connect(pair('Desktop').token);
@@ -733,6 +739,8 @@ test('routes a spoken address to the named assistant, reuses its native session,
     const before = native.prompts.length;
     expect((await speak(resumed.conversationId!, 'Switch to April.')).payload)
       .toMatchObject({ accepted: false, targetConversationId: april.conversationId });
+    expect((await speak(april.conversationId!, 'Switch to Riza.')).payload)
+      .toMatchObject({ accepted: false, targetConversationId: resumed.conversationId });
     expect(native.prompts).toHaveLength(before);
 
     desktop.send({ type: 'session.end', conversationId: resumed.conversationId });
@@ -744,7 +752,7 @@ test('routes a spoken address to the named assistant, reuses its native session,
     expect((await speak(april.conversationId!, 'Rhiza, check again.')).payload.accepted).toBe(false);
     await desktop.wait('error', (event) => event.payload.code === 'session.busy' && event.payload.profileId === 'rhiza');
     expect(native.prompts).toHaveLength(before);
-    expect(transcriptions).toBe(4);
+    expect(transcriptions).toBe(5);
   } finally {
     await gateway.sessions.close('test ended');
     await Promise.all([native.server.stop(true), stt.stop(true)]);

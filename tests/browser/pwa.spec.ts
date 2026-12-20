@@ -86,6 +86,12 @@ test('pairs, delegates with text and retains its result on reload', async ({ pag
   await expect(page.getByRole('combobox', { name: 'Active profile' })).toHaveCount(0);
   await page.keyboard.press('Home');
   await expect(profileTab).toBeFocused();
+  const spokenNames = page.getByRole('textbox', { name: /Spoken names/ });
+  await spokenNames.fill('Desk, Main assistant');
+  await page.getByRole('button', { name: 'Save profile', exact: true }).click();
+  await expect(page.getByText('Profile saved.', { exact: true })).toBeVisible();
+  await expect(spokenNames).toHaveValue('Desk, Main assistant');
+  await profileTab.focus();
 
   for (const viewport of [{ width: 320, height: 600 }, { width: 245, height: 220 }]) {
     await page.setViewportSize(viewport);

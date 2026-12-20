@@ -26,7 +26,7 @@ const color = z.string().regex(/^#[0-9a-f]{6}$/i);
 export const profileSchema = z.strictObject({
   schemaVersion: z.literal(1),
   name: z.string().trim().min(1).max(80),
-  spokenName: z.string().trim().min(1).max(80).optional(),
+  spokenName: z.string().trim().min(1).max(240).optional(),
   persona: z.strictObject({ style: z.string().max(2000), language: z.string().max(40) }),
   voice: z.strictObject({ provider: id, voice: alias, models: modularSettingsSchema.optional() }),
   appearance: z.strictObject({

@@ -20,8 +20,8 @@ const punctuation = /[,;:!?—–，。！？：、،؟]/u;
 
 export function assistantAddress(input: string, assistants: Assistant[]): Address | undefined {
   const text = input.trim();
-  const names = assistants.flatMap(({ id, profile }) => [profile.name, profile.spokenName]
-    .filter((name): name is string => Boolean(name)).map((name) => ({ id, words: words(name).map(({ value }) => value) }))
+  const names = assistants.flatMap(({ id, profile }) => [profile.name, ...(profile.spokenName?.split(/[,，]/u) ?? [])]
+    .map((name) => ({ id, words: words(name).map(({ value }) => value) }))
     .filter((name) => name.words.length > 0));
   const direct = addressIn(text, names);
   if (direct) return direct;
