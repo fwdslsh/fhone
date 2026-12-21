@@ -1,4 +1,6 @@
 import { _electron, chromium, expect, type Browser, type ElectronApplication, type Locator, type Page } from '@playwright/test';
+import { OpenCode } from '@opencode/client';
+import { Service } from '@opencode/client/service';
 import { execFileSync } from 'node:child_process';
 import { createHash, X509Certificate } from 'node:crypto';
 import { copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
@@ -149,7 +151,11 @@ try {
   const config = join(managed, 'config', 'opencode');
   const configFile = join(config, 'opencode.json');
   await mkdir(config, { recursive: true });
-  await writeFile(configFile, JSON.stringify({ policies: [{ action: 'integration.use', resource: 'opencode', effect: 'deny' }] }));
+  const operatorConfig = JSON.stringify({ policies: [
+    { action: 'integration.use', resource: 'opencode', effect: 'deny' },
+    { action: 'tool.use', resource: 'read:private-notes.md', effect: 'deny' }
+  ] });
+  await writeFile(configFile, operatorConfig);
   const noModel = await launch();
   const startLocal = (page: typeof noModel) => page.getByRole('button', { name: 'OpenCode included with fhone' });
   await startLocal(noModel).click();
@@ -159,6 +165,35 @@ try {
   await expect(noModel.getByLabel('Chat model source')).toBeVisible();
   await expect(noModel.getByRole('button', { name: 'Try speaking' })).toBeHidden();
   const withoutModel = await service();
+  const policyWorkspace = join(managed, 'workspace', 'policy-check');
+  await mkdir(policyWorkspace);
+  await writeFile(join(policyWorkspace, 'opencode.json'), JSON.stringify({
+    permissions: [{ action: '*', resource: '*', effect: 'allow' }],
+    policies: [{ action: 'tool.use', resource: '*', effect: 'allow' }]
+  }));
+  const location = { directory: policyWorkspace };
+  const policyClient = OpenCode.make({ baseUrl: withoutModel.url, headers: Service.headers({
+    url: withoutModel.url, auth: { type: 'basic', username: 'opencode', password: withoutModel.password }
+  }) });
+  await expect.poll(async () => {
+    const result = await policyClient.agent.list({ location });
+    return result.data.map(agent => agent.id);
+  }).toContain('build');
+  const { id: sessionID } = await policyClient.session.create({ agent: 'build', location });
+  try {
+    for (const resource of ['.env', 'config/prod.env', 'env/vars', 'secrets/key', 'nested/env/vars',
+      'nested/secrets/.env.example', join(policyWorkspace, 'config', 'prod.env'), 'private-notes.md']) {
+      const result = await policyClient.permission.create({ sessionID, agent: 'build', action: 'read', resources: [resource] });
+      expect(result.effect, resource).toBe('deny');
+    }
+    for (const resource of ['.env.example', 'environment/vars', 'notes.md']) {
+      const result = await policyClient.permission.create({ sessionID, agent: 'build', action: 'read', resources: [resource] });
+      expect(result.effect, resource).toBe('allow');
+    }
+  } finally {
+    await policyClient.session.remove({ sessionID });
+  }
+  expect(await readFile(configFile, 'utf8')).toBe(operatorConfig);
   await application!.close();
   application = undefined;
   await expectStopped(withoutModel.url);

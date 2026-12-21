@@ -1,0 +1,9 @@
+{
+  "policies": [
+    { "action": "tool.use", "resource": "read:*.env", "effect": "deny" },
+    { "action": "tool.use", "resource": "read:env/*", "effect": "deny" },
+    { "action": "tool.use", "resource": "read:*/env/*", "effect": "deny" },
+    { "action": "tool.use", "resource": "read:secrets/*", "effect": "deny" },
+    { "action": "tool.use", "resource": "read:*/secrets/*", "effect": "deny" }
+  ]
+}

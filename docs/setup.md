@@ -47,6 +47,8 @@ Local speech uses English models downloaded once when you first play a sample or
 
 Dedicated setup starts with OpenCode’s default chat model. You can choose a saved key from OpenCode 1 or a running local OpenCode 2 service, or enter a provider key. Testing copies the selected key into fhone’s dedicated OpenCode. Choosing Console speech selects a single saved Console key if available. To use a browser sign-in you already completed, connect to the existing OpenCode 2 instance. [OpenCode provider accounts](https://opencode.ai/docs/cli/providers/#accounts)
 
+The dedicated instance denies the OpenCode `read` tool for files ending in `.env` and files under any `env` or `secrets` directory. Shell commands follow their own permissions. If you use a connected OpenCode instance or the fhone Docker gateway, configure read policies on the OpenCode server. [OpenCode policies](https://opencode.ai/docs/policies/)
+
 When you bring your own speech service, enter its address and key once. Turn on **Use a separate playback service** if a different service reads replies aloud. Addresses can include a prefix such as `/v1`. **Find models** and **Find voices** load provider suggestions and fill a blank field when the service returns a single confirmed match.
 
 To share dedicated OpenCode with a phone, turn on **Allow phone access** on the last step. [Experimental phone access](desktop-phone-access.md)

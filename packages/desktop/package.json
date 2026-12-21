@@ -36,6 +36,7 @@
       { "from": "../setup", "to": "setup", "filter": ["provision.mjs"] },
       { "from": "../opencode-plugin/dist/fhone-opencode-plugin", "to": "opencode-plugin" },
       { "from": "build-resources/opencode", "to": "opencode-runtime" },
+      { "from": "opencode-policy.json", "to": "opencode-policy.json" },
       {
         "from": "../..",
         "to": "gateway-source",

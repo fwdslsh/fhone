@@ -82,10 +82,11 @@ export class ManagedOpenCode {
   #stopping;
   #process;
 
-  constructor({ directory, binary, plugin, onExit }) {
+  constructor({ directory, binary, plugin, policy, onExit }) {
     this.directory = directory;
     this.binary = binary;
     this.plugin = plugin;
+    this.policy = policy;
     this.onExit = onExit;
   }
 
@@ -108,11 +109,11 @@ export class ManagedOpenCode {
   }
 
   async #launch(signal, phoneOrigin) {
-    const { directory, binary, plugin } = this;
+    const { directory, binary, plugin, policy } = this;
     try {
-      await Promise.all([access(binary), access(join(plugin, 'package.json'))]);
+      await Promise.all([access(binary), access(join(plugin, 'package.json')), access(policy)]);
     } catch {
-      throw new Error('This build is missing the dedicated OpenCode runtime. Install the desktop release for your system.');
+      throw new Error('This build is missing dedicated OpenCode files. Install the desktop release for your system.');
     }
     const workspace = join(directory, 'workspace');
     const config = join(directory, 'config');
@@ -143,6 +144,7 @@ export class ManagedOpenCode {
       XDG_CACHE_HOME: join(directory, 'cache'),
       LOCALAPPDATA: data,
       APPDATA: config,
+      OPENCODE_CONFIG: policy,
       OPENCODE_CONFIG_DIR: join(config, 'opencode'),
       OPENCODE_DISABLE_AUTOUPDATE: 'true',
       OPENCODE_CONFIG_CONTENT: JSON.stringify({ plugins: [{ package: plugin, options: {

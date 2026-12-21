@@ -353,6 +353,7 @@ async function start() {
     binary: join(source, app.isPackaged ? 'opencode-runtime' : 'packages/desktop/build-resources/opencode',
       process.platform === 'win32' ? 'opencode.exe' : 'opencode'),
     plugin: services.plugin,
+    policy: join(source, app.isPackaged ? 'opencode-policy.json' : 'packages/desktop/opencode-policy.json'),
     onExit: () => {
       if (!quitting && settings.managed && assistant) gatewayFailed(assistant, 'Dedicated OpenCode stopped. Reopen fhone to start it again.');
     }
