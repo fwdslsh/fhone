@@ -3,6 +3,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
 import { access, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import { createRequire } from 'node:module';
 import { basename, extname, join } from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -10,6 +11,7 @@ import { promisify } from 'node:util';
 import { decodeVoiceSample, readVoiceSample } from './voice-sample.mjs';
 
 const exec = promisify(execFile);
+const require = createRequire(import.meta.url);
 const host = '127.0.0.1';
 const maxBody = 2 * 1024 * 1024;
 const assets = [
@@ -27,7 +29,17 @@ export const localVoices = [
 const defaultVoice = localVoices[0].id;
 const importedVoice = /^imported-[a-f0-9-]{36}$/;
 
-async function downloadModel(directory, asset, progress) {
+export function hasSpeechRuntime() {
+  const platform = process.platform === 'win32' ? 'win' : process.platform;
+  try {
+    const resolveAddon = createRequire(require.resolve('sherpa-onnx-node'));
+    resolveAddon.resolve(`sherpa-onnx-${platform}-${process.arch}`);
+    return true;
+  }
+  catch { return false; }
+}
+
+async function downloadModel(directory, asset, progress, signal) {
   const installed = join(directory, asset.name);
   if (await access(installed).then(() => true, () => false)) return;
   const stage = await mkdtemp(join(directory, '.download-'));
@@ -35,7 +47,8 @@ async function downloadModel(directory, asset, progress) {
   try {
     progress(`Downloading the local ${asset.label} model…`);
     const url = `https://github.com/k2-fsa/sherpa-onnx/releases/download/${asset.kind}-models/${asset.name}.tar.bz2`;
-    const response = await fetch(url, { signal: AbortSignal.timeout(300_000) });
+    const timeout = AbortSignal.timeout(300_000);
+    const response = await fetch(url, { signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
     if (!response.ok || !response.body) throw new Error('Could not download speech models. Check your internet connection and try again.');
     const hash = createHash('sha256');
     let bytes = 0;
@@ -45,9 +58,9 @@ async function downloadModel(directory, asset, progress) {
       hash.update(chunk);
       done(null, chunk);
     } });
-    await pipeline(Readable.fromWeb(response.body), verify, createWriteStream(archive, { mode: 0o600 }));
+    await pipeline(Readable.fromWeb(response.body), verify, createWriteStream(archive, { mode: 0o600 }), { signal });
     if (bytes !== asset.bytes || hash.digest('hex') !== asset.sha256) throw new Error('The speech model download could not be verified. Try again.');
-    await exec('tar', ['-xf', archive, '-C', stage], { timeout: 60_000, windowsHide: true });
+    await exec('tar', ['-xf', archive, '-C', stage], { timeout: 60_000, windowsHide: true, signal });
     await rename(join(stage, asset.name), installed);
   } finally {
     await rm(stage, { recursive: true, force: true });
@@ -87,8 +100,10 @@ export class LocalSpeech {
   #pending = 0;
   #queues = { stt: Promise.resolve(), tts: Promise.resolve() };
 
-  constructor(directory) {
+  constructor(directory, { playbackOnly = false, loadRuntime = () => require('sherpa-onnx-node') } = {}) {
     this.directory = directory;
+    this.playbackOnly = playbackOnly;
+    this.loadRuntime = loadRuntime;
     this.settings = join(directory, 'connection.json');
     this.voiceDirectory = join(directory, 'imported-voices');
   }
@@ -125,11 +140,11 @@ export class LocalSpeech {
   }
 
   async restore() {
-    if (await access(this.settings).then(() => true, () => false)) await this.prepare(undefined, false);
+    if (await access(this.settings).then(() => true, () => false)) return this.prepare(undefined, false);
   }
 
-  prepare(progress = () => {}, download = true) {
-    return this.#ready ??= this.#start(progress, download).catch(error => {
+  prepare(progress = () => {}, download = true, signal) {
+    return this.#ready ??= this.#start(progress, download, signal).catch(error => {
       this.#ready = undefined;
       throw error;
     });
@@ -140,16 +155,18 @@ export class LocalSpeech {
     return { ...await this.prepare(progress), voice };
   }
 
-  async #start(progress, download) {
+  async #start(progress, download, signal) {
     await mkdir(this.directory, { recursive: true, mode: 0o700 });
-    if (download) for (const asset of assets) await downloadModel(this.directory, asset, progress);
-    for (const asset of assets) await access(join(this.directory, asset.name));
+    const requiredAssets = this.playbackOnly ? assets.filter(asset => asset.kind === 'tts') : assets;
+    if (download) for (const asset of requiredAssets) await downloadModel(this.directory, asset, progress, signal);
+    for (const asset of requiredAssets) await access(join(this.directory, asset.name));
     const saved = await readFile(this.settings, 'utf8').then(JSON.parse, error => {
       if (error.code !== 'ENOENT') throw error;
     });
     if (saved && (!Number.isInteger(saved.port) || saved.port < 1024 || saved.port > 65535 || !/^[a-f0-9]{64}$/.test(saved.token))) {
       throw new Error('Local speech settings could not be read.');
     }
+    signal?.throwIfAborted();
     const token = saved?.token ?? randomBytes(32).toString('hex');
     const server = createServer({ requestTimeout: 20_000 }, (request, response) => {
       void this.#serve(request, response, token);
@@ -162,7 +179,10 @@ export class LocalSpeech {
     const port = server.address().port;
     this.#saved = { port, token };
     const endpoint = { url: `http://${host}:${port}/v1`, token };
-    return { stt: { ...endpoint, model: 'moonshine' }, tts: { ...endpoint, model: 'pocket' }, voice: 'default' };
+    return {
+      ...(!this.playbackOnly && { stt: { ...endpoint, model: 'moonshine' } }),
+      tts: { ...endpoint, model: 'pocket' }, voice: 'default'
+    };
   }
 
   async activate() {
@@ -178,7 +198,12 @@ export class LocalSpeech {
   close() {
     this.#server?.close();
     this.#server?.closeAllConnections();
+    this.#ready = undefined;
+    this.#server = undefined;
   }
+
+  // Load the models before advertising a new provider as ready.
+  async warmup() { await this.#getEngine(); }
 
   async #serve(request, response, token) {
     const send = (status, value, type = 'application/json') => response.writeHead(status, { 'Content-Type': type }).end(value);
@@ -186,7 +211,8 @@ export class LocalSpeech {
     const route = request.url.split('?', 1)[0];
     if (request.method === 'GET') {
       if (route === '/v1/models') return send(200, JSON.stringify({ data: [
-        { id: 'moonshine', task: 'automatic-speech-recognition' }, { id: 'pocket', task: 'text-to-speech' }
+        ...(this.playbackOnly ? [] : [{ id: 'moonshine', task: 'automatic-speech-recognition' }]),
+        { id: 'pocket', task: 'text-to-speech' }
       ] }));
       if (route === '/v1/audio/voices') {
         try {
@@ -199,6 +225,7 @@ export class LocalSpeech {
       }
     }
     if (request.method !== 'POST' || !['/v1/audio/transcriptions', '/v1/audio/speech'].includes(route)) return send(404);
+    if (this.playbackOnly && route === '/v1/audio/transcriptions') return send(404);
     if (this.#pending >= 6) return send(503);
     this.#pending++;
     try {
@@ -250,9 +277,9 @@ export class LocalSpeech {
   }
 
   async #loadEngine() {
-    const { default: sherpa } = await import('sherpa-onnx-node');
+    const sherpa = await this.loadRuntime();
     const model = (index, file) => join(this.directory, assets[index].name, file);
-    const recognizer = await sherpa.OfflineRecognizer.createAsync({ modelConfig: {
+    const recognizer = this.playbackOnly ? undefined : await sherpa.OfflineRecognizer.createAsync({ modelConfig: {
       moonshine: { encoder: model(0, 'encoder_model.ort'), mergedDecoder: model(0, 'decoder_model_merged.ort') },
       tokens: model(0, 'tokens.txt'), numThreads: 2
     } });

@@ -1,5 +1,53 @@
 import { expect, test, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
+import type { Profile, ProviderInfo } from '../../packages/protocol/src/index';
+
+test('enables built-in gateway speech and saves a selected voice in the profile', async ({ page, request }) => {
+  const provider: ProviderInfo = { id: 'builtin-speech', name: 'Built-in speech', builtIn: true, available: true,
+    location: 'lab', duplex: false, toolCalls: false, inputRate: 16_000, outputRate: 24_000,
+    voices: ['loona', 'alba', 'javert', 'marius'], defaults: { transcriptionModel: 'moonshine', speechModel: 'pocket' } };
+  let enabling = false;
+  await page.route('**/api/bootstrap', async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...await response.json(), builtInSpeech: true } });
+  });
+  await page.route('**/api/voice-providers/built-in', async (route) => {
+    if (route.request().method() === 'POST') {
+      enabling = true;
+      await route.fulfill({ status: 202, json: { state: 'preparing', message: 'Downloading the local playback model…' } });
+    } else await route.fulfill({ json: enabling ? { state: 'ready', provider } : { state: 'idle' } });
+  });
+  await page.route('**/api/speech-models?provider=builtin-speech', (route) => route.fulfill({ json: {
+    transcription: ['moonshine'], speech: ['pocket'], voices: { pocket: provider.voices }, voiceLabels: { alba: 'Alba' }, allowCustomVoices: false
+  } }));
+  await page.route('**/api/voice-providers/built-in/sample', async (route) => {
+    expect(route.request().postDataJSON()).toEqual({ voice: 'alba' });
+    const sample = await readFile('packages/gateway/src/speech/voices/alba.wav');
+    await route.fulfill({ json: { audio: sample.toString('base64') } });
+  });
+  await page.route('**/api/profiles/default', async (route) => {
+    if (route.request().method() !== 'PUT') return route.continue();
+    const draft = route.request().postDataJSON() as Profile;
+    expect(draft.voice).toEqual({ provider: provider.id, voice: 'alba' });
+    await route.fulfill({ json: { id: 'default', profile: draft } });
+  });
+
+  const pair = await request.post('http://localhost:4185/test-invite');
+  const { code, url } = await pair.json();
+  await page.goto(new URL(`/#pair=${code}`, url).href);
+  await page.getByRole('button', { name: 'Pair device' }).click();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('tab', { name: 'Audio' }).click();
+  await page.getByRole('button', { name: 'Enable built-in speech' }).click();
+  await expect(page.getByText('Downloading the local playback model…')).toBeVisible();
+  await expect(page.getByRole('combobox', { name: 'Voice provider' })).toHaveValue(provider.id);
+  await page.getByRole('button', { name: 'Choose a voice' }).click();
+  await page.getByRole('combobox', { name: 'Voice', exact: true }).selectOption({ label: 'Alba' });
+  await page.getByRole('button', { name: 'Play sample' }).click();
+  await expect(page.locator('audio[aria-label="Local voice sample"]')).toHaveAttribute('src', /^blob:/);
+  await page.getByRole('button', { name: 'Save profile', exact: true }).click();
+  await expect(page.getByText('Profile saved.', { exact: true })).toBeVisible();
+});
 
 test('pairs, delegates with text and retains its result on reload', async ({ page, request }, testInfo) => {
   const task = `Summarize the ${testInfo.project.name} fixture issue`;
@@ -472,7 +520,7 @@ test('switches the assistant and restores its transcript from spoken input witho
   await page.getByRole('button', { name: 'Pair device' }).click();
   await page.getByRole('button', { name: 'Start conversation' }).click();
   await expect(page.getByText('Replying to April')).toBeVisible();
-  const wave = await readFile('packages/desktop/voices/alba.wav');
+  const wave = await readFile('packages/gateway/src/speech/voices/alba.wav');
   const audio = wave.subarray(44, 44 + 72_000).toString('base64');
   const speak = async (text: string) => {
     const stt = await request.post('http://localhost:4185/test-utterance', { data: text });

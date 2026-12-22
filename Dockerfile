@@ -14,6 +14,7 @@ RUN bun run build
 
 FROM manifests AS runtime
 RUN bun install --frozen-lockfile --production
+RUN apt-get update && apt-get install --no-install-recommends -y bzip2 && rm -rf /var/lib/apt/lists/*
 COPY LICENSE ./
 COPY docs/licenses.md docs/licenses.md
 COPY packages/gateway/src packages/gateway/src

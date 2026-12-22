@@ -56,8 +56,10 @@ try {
     cp(join(source, 'notices'), join(bundle, 'notices'), { recursive: true }),
     cp(resolve(import.meta.dir, '../packages/web/dist'), join(bundle, 'web'), { recursive: true }),
     cp(join(gateway, 'models'), join(bundle, 'models'), { recursive: true }),
+    cp(join(gateway, 'src/speech/voices'), join(runtime, 'voices'), { recursive: true }),
     ...['ort-wasm-simd-threaded.mjs', 'ort-wasm-simd-threaded.wasm'].map(file => cp(join(ort, file), join(runtime, file)))
   ]);
+  await cp(join(gateway, 'src/speech/LICENSE.sherpa-onnx'), join(bundle, 'notices/sherpa-onnx-LICENSE'));
   await writeBundledLicenses(build, join(bundle, 'notices', 'BUNDLED-LICENSES.txt'));
   const archive = `${manifest.name}-${manifest.version}.tgz`;
   const packing = Bun.spawn(['npm', 'pack', '--offline', '--ignore-scripts', '--quiet',

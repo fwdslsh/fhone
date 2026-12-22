@@ -44,8 +44,11 @@ export interface VoiceCapabilities {
   maxContextSeconds?: number; location: 'lab' | 'cloud';
 }
 export interface ProviderInfo extends VoiceCapabilities {
-  id: string; name?: string; available: boolean; defaults?: ModularSettings;
+  id: string; name?: string; available: boolean; defaults?: ModularSettings; builtIn?: boolean;
 }
+export type BuiltInSpeechStatus =
+  | { state: 'idle' | 'preparing' | 'failed'; message?: string }
+  | { state: 'ready'; provider: ProviderInfo };
 const serviceUrl = z.url().max(600).refine((value) => {
   const url = new URL(value);
   return /^https?:$/.test(url.protocol) && !url.username && !url.password && !url.search && !url.hash;

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import { AssistantClient } from '@assistant/protocol/client';
-  import { httpsLink, isTerminal, pairingCodePattern, profileSchema, type AgentModel, type Approval, type ApprovalReply, type CommandInput, type Envelope, type EventPayloads, type SpeechCatalog, type ModularSettings, type OpenCodeInstance, type OpenCodeInstanceInput, type OpenCodeSession, type OpenCodeSessionHistory, type OpenCodeSessionPage, type OpenCodeSessionRef, type PairingCode, type Profile, type ProjectAgents, type ProviderInfo, type SpeechProviderInput, type Task } from '@assistant/protocol';
+  import { httpsLink, isTerminal, pairingCodePattern, profileSchema, type AgentModel, type Approval, type ApprovalReply, type BuiltInSpeechStatus, type CommandInput, type Envelope, type EventPayloads, type SpeechCatalog, type ModularSettings, type OpenCodeInstance, type OpenCodeInstanceInput, type OpenCodeSession, type OpenCodeSessionHistory, type OpenCodeSessionPage, type OpenCodeSessionRef, type PairingCode, type Profile, type ProjectAgents, type ProviderInfo, type SpeechProviderInput, type Task } from '@assistant/protocol';
   import Icon from './Icon.svelte';
   import Picker from './Picker.svelte';
   import SessionBrowser from './SessionBrowser.svelte';
@@ -20,7 +20,7 @@
   type SettingsPage = 'profile' | 'audio' | 'opencode' | 'devices';
   type Device = { id: string; name: string; createdAt: number; revoked: number | null };
   type ProfileItem = { id: string; profile: Profile };
-  type Bootstrap = { defaultAgents?: Record<string, string>; defaultModels?: Record<string, AgentModel>; projectInstances?: Record<string, string>; instances?: OpenCodeInstance[]; deviceId: string; tasks: Task[]; profiles: ProfileItem[]; projects: string[]; providers: ProviderInfo[]; devices: Device[] };
+  type Bootstrap = { defaultAgents?: Record<string, string>; defaultModels?: Record<string, AgentModel>; projectInstances?: Record<string, string>; instances?: OpenCodeInstance[]; deviceId: string; tasks: Task[]; profiles: ProfileItem[]; projects: string[]; providers: ProviderInfo[]; devices: Device[]; builtInSpeech?: boolean };
   type Line = { id: string; speaker: 'assistant' | 'user'; text: string };
   type ConversationView = { session: EventPayloads['session.started']; lines: Line[]; partial: string; approvals: Approval[]; working: boolean };
   const tokenKey = 'assistant.device-token';
@@ -72,6 +72,10 @@
   let editInstance = $derived(instances.find((item) => item.id === (edit?.delegation.instanceId ?? projectInstances[editedProject])));
   let addingInstance = $state(false);
   let addingSpeech = $state(false);
+  let builtInSpeechSupported = $state(false);
+  let builtInSpeech = $state<BuiltInSpeechStatus>();
+  let enablingSpeech = $state(false);
+  let builtInTarget: Profile | undefined;
   let editSpeech = $derived(edit?.voice.models?.speechModel || editProvider?.defaults?.speechModel || '');
   const modelFields: { key: 'transcriptionModel' | 'speechModel'; label: string; kind: 'transcription' | 'speech' }[] = [
     { key: 'transcriptionModel', label: 'Transcription model', kind: 'transcription' },
@@ -84,7 +88,7 @@
   let agents = $state<ProjectAgents>();
   let speechModels = $state<SpeechCatalog>();
   let voiceOptions = $derived(speechModels?.voices[editSpeech] ?? editProvider?.voices ?? []);
-  let fixedVoices = $derived(speechModels?.allowCustomVoices === false && editSpeech === editProvider?.defaults?.speechModel);
+  let fixedVoices = $derived(editProvider?.builtIn || (speechModels?.allowCustomVoices === false && editSpeech === editProvider?.defaults?.speechModel));
   let voiceSampleUrl = $state('');
   let voiceSampleBusy = $state(false);
   let voiceSamplePlayer = $state<HTMLAudioElement>();
@@ -276,6 +280,20 @@
     }).catch(() => undefined);
     return () => { current = false; };
   });
+  $effect(() => {
+    if (view !== 'settings' || settingsPage !== 'audio' || !builtInSpeechSupported || !token) return;
+    const delay = builtInSpeech?.state === 'preparing' ? 800 : undefined;
+    if (builtInSpeech && delay === undefined) return;
+    const request = new AbortController();
+    const timer = setTimeout(() => {
+      void api<BuiltInSpeechStatus>('/voice-providers/built-in', { signal: request.signal })
+        .then((status) => { if (!request.signal.aborted && !enablingSpeech) updateBuiltIn(status); })
+        .catch((error) => {
+          if (!request.signal.aborted && !enablingSpeech) updateBuiltIn({ state: 'failed', message: error.message });
+        });
+    }, delay ?? 0);
+    return () => { clearTimeout(timer); request.abort(); };
+  });
 
   function changeModel<K extends keyof ModularSettings>(field: K, value: ModularSettings[K]) {
     if (edit) edit.voice.models = { ...edit.voice.models, [field]: value };
@@ -314,8 +332,30 @@
 
   function changeVoiceProvider(value: string) {
     if (!edit || !value) return;
+    builtInTarget = undefined;
+    clearVoiceSample();
     edit.voice = { provider: value, voice: 'default' };
     voiceInput = '';
+  }
+
+  function updateBuiltIn(status: BuiltInSpeechStatus) {
+    builtInSpeech = status;
+    if (status.state === 'ready') {
+      providers = [...providers.filter(({ id }) => id !== status.provider.id), status.provider];
+      if (edit && edit === builtInTarget && view === 'settings' && settingsPage === 'audio') changeVoiceProvider(status.provider.id);
+    }
+    if (status.state !== 'preparing') builtInTarget = undefined;
+  }
+
+  async function enableBuiltInSpeech() {
+    builtInTarget = edit;
+    enablingSpeech = true;
+    pageError = '';
+    try { updateBuiltIn(await api<BuiltInSpeechStatus>('/voice-providers/built-in', { method: 'POST' })); }
+    catch (error) {
+      builtInTarget = undefined;
+      showError(error);
+    } finally { enablingSpeech = false; }
   }
 
   async function addSpeech(connection: SpeechProviderInput) {
@@ -414,7 +454,8 @@
   }
   async function sampleProfileVoice(importing: boolean) {
     const local = window.fhoneLocalVoice;
-    if (!local || !fixedVoices || voiceSampleBusy) return;
+    const builtin = editProvider?.builtIn;
+    if ((!builtin && !local) || (builtin && importing) || !fixedVoices || voiceSampleBusy) return;
     const profile = edit;
     const previousVoice = voiceInput;
     clearVoiceSample();
@@ -422,7 +463,9 @@
     voiceSampleBusy = true;
     try {
       const id = voiceOptions.includes(voiceInput) ? voiceInput : editProvider?.voices[0] ?? 'default';
-      const result = await (importing ? local.choose() : local.preview(id));
+      const result = builtin
+        ? await api<{ audio?: string; issue?: string; voice?: undefined }>('/voice-providers/built-in/sample', { method: 'POST', body: JSON.stringify({ voice: id }) })
+        : await (importing ? local!.choose() : local!.preview(id));
       if (edit !== profile || voiceInput !== previousVoice || view !== 'settings' || settingsPage !== 'profile') return;
       if (result.voice && speechModels) {
         const { id, label } = result.voice;
@@ -481,6 +524,8 @@
       const result = await api<Bootstrap>('/bootstrap');
       if (epoch !== epochs) return;
       ({ deviceId, tasks, profiles, projects, providers, devices } = result);
+      builtInSpeechSupported = result.builtInSpeech === true;
+      builtInSpeech = undefined;
       instances = result.instances ?? [];
       projectInstances = result.projectInstances ?? {};
       configuredAgents = result.defaultAgents ?? {};
@@ -1427,10 +1472,10 @@
                   onChange={changeVoice} />
               </label>
             {/if}
-            {#if fixedVoices && window.fhoneLocalVoice}
+            {#if fixedVoices && (editProvider?.builtIn || window.fhoneLocalVoice)}
               <div class="button-row">
-                <button class="secondary small" type="button" disabled={voiceSampleBusy} onclick={() => sampleProfileVoice(true)}>Import voice</button>
-                <button class="secondary small" type="button" disabled={voiceSampleBusy} onclick={() => sampleProfileVoice(false)}>Play sample</button>
+                {#if !editProvider?.builtIn}<button class="secondary small" type="button" disabled={voiceSampleBusy} onclick={() => sampleProfileVoice(true)}>Import voice</button>{/if}
+                <button class="secondary small" type="button" disabled={voiceSampleBusy || editProvider?.available === false} onclick={() => sampleProfileVoice(false)}>Play sample</button>
               </div>
               {#if voiceSampleBusy}<p class="field-help" role="status">Preparing your voice sample…</p>{/if}
               {#if voiceSampleUrl}<audio bind:this={voiceSamplePlayer} src={voiceSampleUrl} controls aria-label="Local voice sample"></audio>{/if}
@@ -1469,9 +1514,23 @@
             {#if addingSpeech}
               <SpeechProviderForm onAdd={registerSpeech} onCancel={() => addingSpeech = false} />
             {:else}
-              <div><button class="secondary small" type="button" onclick={() => addingSpeech = true}>Add speech endpoints</button></div>
+              <div class="button-row">
+                {#if builtInSpeechSupported && builtInSpeech?.state !== 'ready'}
+                  <button class="secondary small" type="button" disabled={enablingSpeech || builtInSpeech?.state === 'preparing'}
+                    onclick={enableBuiltInSpeech}>{builtInSpeech?.state === 'failed' ? 'Retry built-in speech' : 'Enable built-in speech'}</button>
+                {/if}
+                <button class="secondary small" type="button" onclick={() => addingSpeech = true}>Add speech endpoints</button>
+              </div>
+              {#if builtInSpeechSupported && builtInSpeech?.state !== 'ready'}
+                <p class="field-help" role="status">{builtInSpeech?.state === 'preparing'
+                  ? builtInSpeech.message || 'Preparing the speech models on the gateway…'
+                  : builtInSpeech?.message || 'Downloads English transcription and Pocket TTS to the gateway. No speech API key required.'}</p>
+              {/if}
             {/if}
-            {#if editProvider?.defaults}
+            {#if editProvider?.builtIn}
+              <p class="field-help">Built-in speech uses Moonshine for English transcription and Pocket TTS for replies.</p>
+              <div><button type="button" class="secondary small" onclick={() => showSettingsPage('profile')}>Choose a voice</button></div>
+            {:else if editProvider?.defaults}
               <div class="settings-fields">
                 {#each modelFields as field (field.key)}
                   <label class="field-label">{field.label}

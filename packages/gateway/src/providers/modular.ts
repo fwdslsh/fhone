@@ -27,12 +27,13 @@ function speechBoundary(text: string, flush: boolean, first: boolean) {
 }
 
 export class ModularProvider implements VoiceProvider {
-  constructor(readonly id: string, private config: ModularConfig) {}
+  constructor(readonly id: string, private config: ModularConfig, private ready?: () => Promise<void>) {}
   capabilities() {
     return { duplex: false, toolCalls: false, voices: this.config.voices, inputRate: sampleRate, outputRate, location: 'lab' as const };
   }
   async open(config: VoiceSessionConfig) {
     if (!config.conversation) throw new Error('Select an OpenCode instance for this profile.');
+    if (this.ready) await this.ready();
     const models = config.profile.voice.models;
     const effective = {
       ...this.config,

@@ -7,7 +7,7 @@ import { assistantAddress } from '../packages/gateway/src/assistant-address';
 import { configureGateway, gatewayConfig, loadConfig, standaloneConfig, type Config } from '../packages/gateway/src/config';
 import { Store } from '../packages/gateway/src/store';
 import { openVad } from '../packages/gateway/src/providers/audio';
-import { decodeRoutedAudio, encodeAudio, encodeRoutedAudio, stream, type OpenCodeSessionHistory, type OpenCodeSessionPage } from '../packages/protocol/src/index';
+import { decodeRoutedAudio, encodeAudio, encodeRoutedAudio, stream, type BuiltInSpeechStatus, type OpenCodeSessionHistory, type OpenCodeSessionPage } from '../packages/protocol/src/index';
 import { TestSocket } from './socket';
 import { openCodeFixture } from './opencode-fixture';
 
@@ -142,6 +142,73 @@ afterEach(async () => {
   for (const socket of sockets.splice(0)) socket.close();
   await gateway.close();
   rmSync(directory, { force: true, recursive: true });
+});
+
+test('enables built-in speech once, keeps existing providers and restores it after restart', async () => {
+  const privateToken = 'fixture-speech-token';
+  const samples = new Int16Array(4800).fill(800);
+  const spoken: string[] = [];
+  const speech = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(req) {
+    if (req.headers.get('authorization') !== `Bearer ${privateToken}`) return new Response(null, { status: 401 });
+    const { voice } = await req.json() as { voice: string };
+    spoken.push(voice);
+    return new Response(samples);
+  } });
+  const endpoint = { url: speech.url.href, token: privateToken };
+  const connection = { stt: { ...endpoint, model: 'moonshine' }, tts: { ...endpoint, model: 'pocket' }, voice: 'default' };
+  const download = Promise.withResolvers<typeof connection>();
+  let prepares = 0;
+  let restores = 0;
+  const localSpeech = {
+    prepare: () => { prepares++; return download.promise; },
+    restore: async () => { restores++; return connection; },
+    activate: async () => {}, warmup: async () => {}, close: () => {}
+  };
+  const restart = async () => {
+    await gateway.close();
+    store = new Store(dbPath);
+    gateway = createGateway(config, store, { hostname: '127.0.0.1', port: 0, webRoot, localSpeech });
+  };
+  const path = '/api/voice-providers/built-in';
+  try {
+    await restart();
+    const { token } = pair();
+    const get = (path: string) => fetch(new URL(path, gateway.server.url), { headers: { authorization: `Bearer ${token}` } });
+    const status = async () => await (await get(path)).json() as BuiltInSpeechStatus;
+    const ready = async () => {
+      for (let attempt = 0; attempt < 100; attempt++) {
+        const result = await status();
+        if (result.state === 'ready') return result.provider;
+        expect(result.state).toBe('preparing');
+        await Bun.sleep(5);
+      }
+      throw new Error('Built-in speech did not become ready');
+    };
+    expect((await post(path, {})).status).toBe(401);
+    expect((await fetch(new URL(path, gateway.server.url))).status).toBe(401);
+    expect((await status()).state).toBe('idle');
+    const requests = await Promise.all([post(path, {}, token), post(path, {}, token)]);
+    expect(requests.map(({ status }) => status)).toEqual([202, 202]);
+    expect(prepares).toBe(1);
+    download.resolve(connection);
+    const provider = await ready();
+    expect(provider).toMatchObject({ builtIn: true, voices: ['loona', 'alba', 'javert', 'marius'] });
+    const bootstrap = await (await get('/api/bootstrap')).text();
+    expect(bootstrap).not.toContain(privateToken);
+    expect(JSON.parse(bootstrap)).toMatchObject({ builtInSpeech: true, providers: expect.arrayContaining([provider, expect.objectContaining({ id: config.voice.default })]) });
+    expect(store.profile('default')?.voice.provider).toBe(config.voice.default);
+    const catalog = await (await get(`/api/speech-models?provider=${provider.id}`)).json();
+    expect(catalog).toMatchObject({ voiceLabels: { alba: 'Alba' }, allowCustomVoices: false });
+    expect((await post(`${path}/sample`, { voice: 'unknown' }, token)).status).toBe(400);
+    const sample = await (await post(`${path}/sample`, { voice: 'alba' }, token)).json() as { audio: string };
+    expect(Buffer.from(sample.audio, 'base64').subarray(0, 4).toString()).toBe('RIFF');
+    expect(spoken).toEqual(['alba']);
+    await restart();
+    expect(await ready()).toEqual(provider);
+    expect((await post(path, {}, token)).status).toBe(200);
+    expect(restores).toBe(1);
+    expect(prepares).toBe(1);
+  } finally { await speech.stop(true); }
 });
 
 test('pairs once, rejects a foreign origin, validates profile references, and revokes a device', async () => {
@@ -702,8 +769,9 @@ test('routes a spoken address to the named assistant, reuses its native session,
   config.projects[profile.delegation.defaultProject] = { adapter: 'native' };
   config.voice.providers.lab = { type: 'modular', stt: { ...tts, url: stt.url.href }, tts,
     voices: ['april', 'rhiza'], endSilenceMs: 480, minSpeechMs: 160 };
+  config.voice.providers.other = { ...config.voice.providers.lab, voices: ['rhiza'] };
   store.saveProfile('default', { ...profile, name: 'April', voice: { provider: 'lab', voice: 'april' } });
-  store.saveProfile('rhiza', { ...profile, name: 'Rhiza', spokenName: 'Ryza, Riza', voice: { provider: 'lab', voice: 'rhiza' } });
+  store.saveProfile('rhiza', { ...profile, name: 'Rhiza', spokenName: 'Ryza, Riza', voice: { provider: 'other', voice: 'rhiza' } });
   gateway = createGateway(config, store, { hostname: '127.0.0.1', port: 0, webRoot });
   try {
     const desktop = connect(pair('Desktop').token);
@@ -717,7 +785,7 @@ test('routes a spoken address to the named assistant, reuses its native session,
     await desktop.wait('session.ended', (event) => event.conversationId === rhiza.conversationId);
     // Simulate a session created before this version learned to remember the last voice route.
     store.db.run('DELETE FROM voice_sessions WHERE profile=?', ['rhiza']);
-    const reference = new DataView(await Bun.file('packages/desktop/voices/alba.wav').arrayBuffer());
+    const reference = new DataView(await Bun.file('packages/gateway/src/speech/voices/alba.wav').arrayBuffer());
     const speech = Array.from({ length: 75 }, (_, index) => Int16Array.from({ length: 320 }, (_, sample) =>
       reference.getInt16(44 + 2 * Math.floor((index * 320 + sample) * 1.5), true)));
     const silence = new Int16Array(320);
@@ -734,6 +802,7 @@ test('routes a spoken address to the named assistant, reuses its native session,
     const switched = await speak(april.conversationId!, 'In Ryza, check the latest update.');
     const resumed = await desktop.wait('session.started', (event) => event.payload.profileId === 'rhiza' && event.seq > rhiza.seq);
     expect(switched.payload).toMatchObject({ accepted: true, targetConversationId: resumed.conversationId });
+    expect(resumed.payload.provider.id).toBe('other');
     expect(resumed.payload.nativeSessionId).toBe(rhiza.payload.nativeSessionId);
     await desktop.wait('transcript.final', (event) => event.conversationId === resumed.conversationId && event.payload.speaker === 'assistant');
     expect(native.prompts.at(-1)).toMatchObject({ text: 'check the latest update.', sessionID: rhiza.payload.nativeSessionId! });
@@ -816,7 +885,7 @@ test('queues speech on two native conversations and takes over only the selected
     // Feed the beginning of the bundled 24 kHz reference through the real
     // voice detector at 16 kHz. Even if the next packets select Rhiza, the
     // already-started utterance belongs to April.
-    const reference = new DataView(await Bun.file('packages/desktop/voices/alba.wav').arrayBuffer());
+    const reference = new DataView(await Bun.file('packages/gateway/src/speech/voices/alba.wav').arrayBuffer());
     for (let offset = 0; offset < 24_000; offset += 320) {
       const pcm = Int16Array.from({ length: 320 }, (_, index) => reference.getInt16(44 + 2 * Math.floor((offset + index) * 1.5), true));
       desktop.socket.send(encodeRoutedAudio(stream.routedInput, april.conversationId!, pcm));

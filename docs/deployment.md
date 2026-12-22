@@ -75,6 +75,31 @@ Use service addresses that the container can reach and a config file its unprivi
 
 `/healthz` checks the gateway process. `/readyz` also checks that the web build is available.
 
+## Enable built-in speech
+
+On a paired client, open **Settings → Audio → Enable built-in speech**. The gateway downloads about 128 MB for English Moonshine transcription and Pocket TTS into its persistent data directory. The first download needs internet access. Once enabled, **Built-in speech** is available alongside any existing speech providers. Save it on each profile that should use it. Choose and preview Loona, Alba, Javert, or Marius under **Settings → Profile**. Each profile keeps its own voice.
+
+The Docker image includes the runtime on Linux x64 and arm64. A file-installed OpenCode plugin needs its optional speech dependency installed in the plugin directory. [Set up built-in speech for OpenCode](../packages/opencode-plugin/README.md#built-in-speech)
+
+You can also configure multiple providers in YAML under `voice.providers` with different IDs, or add them through **Settings → Audio → Add speech endpoints**. The profile’s voice provider determines which transcription and playback endpoints it uses.
+
+## Use Pocket TTS with a separate transcription service
+
+Run the playback service in the same host or container as the fhone gateway.
+It binds to `127.0.0.1`, downloads the Pocket TTS model on first start, and
+serves the same Loona, Alba, Javert, and Marius voices as the desktop app.
+
+```sh
+bun install --frozen-lockfile
+bun packages/gateway/src/speech/pocket-service.mjs /path/to/private/speech-data
+```
+
+Use the printed service URL and model `pocket` as the playback endpoint. Read
+the bearer token from `connection.json` in the model directory and keep it
+private. When adding the speech provider, keep your transcription endpoint and
+choose **Use a separate playback service**. Select the new provider for the
+profile whose replies should use Pocket TTS.
+
 ## Automate setup or package a release
 
 ```sh

@@ -32,7 +32,7 @@
     "protocols": [{ "name": "fhone setup", "schemes": ["fhone"] }],
     "extraResources": [
       { "from": "../../LICENSE", "to": "LICENSE" },
-      { "from": "notices", "to": "notices" },
+      { "from": "../gateway/src/speech/LICENSE.sherpa-onnx", "to": "notices/sherpa-onnx-LICENSE" },
       { "from": "../setup", "to": "setup", "filter": ["provision.mjs"] },
       { "from": "../opencode-plugin/dist/fhone-opencode-plugin", "to": "opencode-plugin" },
       { "from": "build-resources/opencode", "to": "opencode-runtime" },
@@ -57,15 +57,13 @@
       "opencode-setup.mjs",
       "opencode-credentials.mjs",
       "managed-opencode.mjs",
-      "local-speech.mjs",
-      "voice-sample.mjs",
+      { "from": "../gateway/src/speech", "to": "speech", "filter": ["local-speech.mjs", "voice-sample.mjs", "voices/*.wav"] },
       "setup.html",
       "setup.css",
       "setup.js",
       "setup-preload.cjs",
       "assistant-preload.cjs",
-      "assets/",
-      "voices/*.wav"
+      "assets/"
     ],
     "mac": {
       "artifactName": "fhone-${version}-macos-${arch}.${ext}",

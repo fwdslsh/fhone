@@ -1,8 +1,8 @@
-import { resolve, sep } from 'node:path';
+import { dirname, join, resolve, sep } from 'node:path';
 import { z } from 'zod';
 import {
   commandSchema, decodeAudio, decodeRoutedAudio, encodeAudio, encodeRoutedAudio, httpsLink, openCodeInstanceSchema, pairingLink, profileSchema, speechProviderSchema, stream,
-  type AgentModel, type Command, type Envelope, type EventPayloads, type EventType, type OpenCodeInstance, type ProviderInfo, type SpeechProviderInput
+  type AgentModel, type BuiltInSpeechStatus, type Command, type Envelope, type EventPayloads, type EventType, type OpenCodeInstance, type ProviderInfo, type SpeechProviderInput
 } from '@assistant/protocol';
 import type { ServerWebSocket } from 'bun';
 import { configureGateway, defaultProfile, gatewayConfig, instanceConfig, modularDefaults, projectRoute, speechProviderConfig, type Config } from './config';
@@ -14,6 +14,8 @@ import { MockAgent } from './agents/mock';
 import { MockProvider } from './providers/mock';
 import { LiveProvider } from './providers/gpt-live';
 import { ModularProvider } from './providers/modular';
+import { hasSpeechRuntime, LocalSpeech, localVoices } from './speech/local-speech.mjs';
+import { setupVoicePreview } from './setup-check.mjs';
 import type { AgentAdapter, VoiceProvider } from './contracts';
 import { Sessions } from './session';
 import { publicTask, Tasks } from './tasks';
@@ -41,6 +43,9 @@ const freshEvent = <K extends EventType>(type: K, payload: EventPayloads[K]) => 
   v: 1, seq: 0, id: crypto.randomUUID(), ts: Date.now(), type, payload
 }) as Envelope<K>;
 const apiId = /^[a-zA-Z0-9_-]{1,100}$/;
+const builtInProviderId = 'builtin-speech';
+const builtInVoice = z.strictObject({ voice: z.enum(['default', ...localVoices.map(({ id }) => id)]) });
+type SpeechRuntime = Pick<LocalSpeech, 'prepare' | 'restore' | 'activate' | 'warmup' | 'close'>;
 
 async function body(req: Request) {
   const reader = req.body?.getReader();
@@ -62,6 +67,7 @@ async function body(req: Request) {
 
 export function createGateway(initialConfig: Config, store: Store, options: {
   port: number; hostname: string; webRoot: string; publicOrigin?: string; desktop?: boolean;
+  localSpeech?: SpeechRuntime;
 }) {
   const config = { ...initialConfig, voice: { ...initialConfig.voice, providers: { ...initialConfig.voice.providers } } };
   const agents = new Map<string, AgentAdapter>(Object.entries(config.agents).map(([id, entry]) =>
@@ -80,19 +86,79 @@ export function createGateway(initialConfig: Config, store: Store, options: {
   const providers = new Map<string, VoiceProvider>(Object.entries(config.voice.providers).map(([id, entry]) =>
     [id, entry.type === 'mock' ? new MockProvider(id) : entry.type === 'gpt-live' ? new LiveProvider(id, entry) : new ModularProvider(id, entry)]));
   const providerNames = new Map<string, string>();
-  function registerSpeechConnection(id: string, connection: SpeechProviderInput) {
+  function registerSpeechConnection(id: string, connection: SpeechProviderInput, builtin = false) {
     const settings = speechProviderConfig(connection);
-    const provider = new ModularProvider(id, settings);
+    if (builtin) settings.voices = localVoices.map(({ id }) => id);
+    const provider = new ModularProvider(id, settings, builtin ? requireBuiltInSpeech : undefined);
     config.voice.providers[id] = settings;
     providers.set(id, provider);
     providerNames.set(id, connection.name);
     return provider;
   }
-  for (const { id, connection } of store.speechConnections()) registerSpeechConnection(id, connection);
+  const hasReservedId = providers.has(builtInProviderId);
+  const speechRuntime = options.localSpeech ?? (!hasReservedId && store.db.filename !== ':memory:' && hasSpeechRuntime()
+    ? new LocalSpeech(join(dirname(store.db.filename), 'built-in-speech')) : undefined);
+  let installed = false;
+  for (const { id, connection } of store.speechConnections()) {
+    const builtin = id === builtInProviderId;
+    installed ||= builtin;
+    registerSpeechConnection(id, connection, builtin);
+  }
+  let speechState: 'idle' | 'preparing' | 'ready' | 'failed' = 'idle';
+  let speechMessage: string | undefined;
+  let speechOperation: Promise<void> | undefined;
+  const speechLifetime = new AbortController();
+
+  function prepareBuiltInSpeech(restore = false) {
+    if (!speechRuntime || speechLifetime.signal.aborted || speechOperation || speechState === 'ready') return;
+    const runtime = speechRuntime;
+    speechState = 'preparing';
+    speechMessage = undefined;
+    speechOperation = (async () => {
+      const result = restore ? await runtime.restore()
+        : await runtime.prepare((message) => { speechMessage = message; }, true, speechLifetime.signal);
+      if (!result?.stt) throw new Error('Built-in transcription is missing.');
+      if (!restore) await runtime.warmup();
+      if (speechLifetime.signal.aborted) return;
+      const connection = { ...result, stt: result.stt, name: 'Built-in speech' };
+      if (!restore) await runtime.activate();
+      if (speechLifetime.signal.aborted) return;
+      if (!installed) {
+        store.saveSpeechConnection(builtInProviderId, connection);
+        installed = true;
+      }
+      registerSpeechConnection(builtInProviderId, connection, true);
+      speechState = 'ready';
+    })().catch(() => {
+      speechState = 'failed';
+      speechMessage = restore
+        ? 'Built-in speech could not start. Enable it again to check the models.'
+        : 'Could not enable built-in speech. Check that the gateway can download and run the speech models, then try again.';
+    }).finally(() => { speechOperation = undefined; if (speechLifetime.signal.aborted) runtime.close(); });
+  }
+
+  async function requireBuiltInSpeech() {
+    await speechOperation;
+    if (speechState !== 'ready') throw new Error('Enable built-in speech in Settings → Audio and try again.');
+  }
+
   function providerInfo(entry: VoiceProvider): ProviderInfo {
     const settings = config.voice.providers[entry.id];
-    return { id: entry.id, name: providerNames.get(entry.id), available: true, ...entry.capabilities(),
+    const builtin = installed && entry.id === builtInProviderId;
+    return { id: entry.id, name: providerNames.get(entry.id), available: !builtin || speechState === 'ready',
+      ...(builtin ? { builtIn: true } : {}), ...entry.capabilities(),
       defaults: settings.type === 'modular' ? modularDefaults(settings) : undefined };
+  }
+  function builtInSpeechStatus(): BuiltInSpeechStatus {
+    return speechState === 'ready' ? { state: 'ready', provider: providerInfo(providers.get(builtInProviderId)!) }
+      : { state: speechState, message: speechMessage };
+  }
+  if (installed) {
+    if (speechRuntime) prepareBuiltInSpeech(true);
+    else {
+      speechState = 'failed';
+      speechMessage = 'This gateway is missing the built-in speech runtime.';
+    }
   }
   const peers = new Map<string, ServerWebSocket<Peer>>();
   const attempts = new Map<string, { count: number; until: number }>();
@@ -302,6 +368,7 @@ export function createGateway(initialConfig: Config, store: Store, options: {
               defaultModels: Object.fromEntries(Object.entries(config.projects).filter(([, value]) => value.model)
                 .map(([key, value]) => [key, value.model])),
               providers: [...providers.values()].map(providerInfo),
+              builtInSpeech: Boolean(speechRuntime),
               devices: store.devices()
             });
           }
@@ -346,9 +413,28 @@ export function createGateway(initialConfig: Config, store: Store, options: {
             store.saveSpeechConnection(id, connection);
             return response(providerInfo(registerSpeechConnection(id, connection)), 201);
           }
+          if (path === '/api/voice-providers/built-in') {
+            if (req.method === 'GET') return response(builtInSpeechStatus());
+            if (req.method === 'POST') {
+              if (!speechRuntime) return problem('This gateway is missing the built-in speech runtime.', 503);
+              prepareBuiltInSpeech();
+              return response(builtInSpeechStatus(), speechState === 'preparing' ? 202 : 200);
+            }
+          }
+          if (path === '/api/voice-providers/built-in/sample' && req.method === 'POST') {
+            const { voice } = builtInVoice.parse(await body(req));
+            const settings = config.voice.providers[builtInProviderId];
+            if (speechState !== 'ready' || settings?.type !== 'modular') return problem('Enable built-in speech first.', 409);
+            server.timeout(req, 35);
+            return response(await setupVoicePreview({ tts: settings.tts, voice }, req.signal));
+          }
           if ((path === '/api/speech-models' || path === '/api/lab-models') && req.method === 'GET') {
             const providerId = url.searchParams.get('provider') ?? '';
             const entry = Object.hasOwn(config.voice.providers, providerId) && config.voice.providers[providerId];
+            if (installed && providerId === builtInProviderId) return response({
+              transcription: ['moonshine'], speech: ['pocket'], voices: { pocket: localVoices.map(({ id }) => id) },
+              voiceLabels: Object.fromEntries(localVoices.map(({ id, label }) => [id, label])), allowCustomVoices: false
+            });
             return entry && entry.type === 'modular' ? response(await speechCatalog(entry)) : problem('Unknown modular provider', 404);
           }
           if (path === '/api/devices' && req.method === 'GET') return response(store.devices());
@@ -495,6 +581,8 @@ export function createGateway(initialConfig: Config, store: Store, options: {
       return profile && providers.has(profile.voice.provider) ? 'configured' : 'custom';
     },
     async close() {
+      speechLifetime.abort();
+      speechRuntime?.close();
       clearInterval(revocations);
       await sessions.close('gateway stopped');
       await server.stop(true);
