@@ -28,6 +28,10 @@ Open the returned `pairUrl` in a browser and select **Pair device**. In the desk
 
 The default client address is `http://127.0.0.1:4174`. The plugin uses its registered OpenCode background service when available. For a foreground server or a different instance, add its connection under **Settings → OpenCode**. If you paired a device before configuring speech, you can also add the services under **Settings → Audio**.
 
+## Built-in speech
+
+Install the optional runtime on the gateway host to run Moonshine and Pocket TTS there. For a manually extracted or bundled plugin, run `bun install --production` (or `npm install --omit=dev`) in the directory containing the plugin's `package.json`. Linux hosts need `tar` with bzip2 support. Restart OpenCode, open a paired fhone client, then choose **Settings → Audio → Enable built-in speech**. The gateway downloads the models on first use. Existing speech providers remain available to all profiles.
+
 ## Configure the host
 
 Use the object form in `opencode.json(c)` to set options. All options are optional.

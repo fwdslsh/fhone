@@ -4,6 +4,7 @@
   "description": "Host the fhone gateway inside an OpenCode 2 server",
   "license": "MIT",
   "type": "module",
+  "optionalDependencies": { "sherpa-onnx-node": "2.0.4" },
   "exports": {
     ".": "./runtime/gateway/index.js"
   },

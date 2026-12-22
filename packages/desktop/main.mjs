@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { gatewayInvitation, gatewayOrigin, matchesOrigin, phoneGatewayOrigin, readSettings, writeSettings } from './settings.mjs';
 import { enrollDesktop, localOpenCode, openCodeSetup, setupLink, speechConnection } from './opencode-setup.mjs';
 import { ManagedOpenCode, managedSpeech } from './managed-opencode.mjs';
-import { LocalSpeech } from './local-speech.mjs';
+const { LocalSpeech } = await import(app.isPackaged ? './speech/local-speech.mjs' : '../gateway/src/speech/local-speech.mjs');
 
 const isMac = process.platform === 'darwin';
 const setupFile = fileURLToPath(new URL('./setup.html', import.meta.url));
@@ -344,7 +344,7 @@ async function start() {
   mkdirSync(path, { recursive: true });
   settingsFile = join(path, 'gateway.json');
   settings = readSettings(settingsFile);
-  localSpeech = new LocalSpeech(join(path, 'speech'));
+  localSpeech = new LocalSpeech(join(path, 'speech'), { loadRuntime: async () => (await import('sherpa-onnx-node')).default });
   await localSpeech.restore().catch(() => {
     dialog.showErrorBox('Local speech is unavailable', 'Open Gateway setup to restore the local speech models, or check that the speech port is available.');
   });
